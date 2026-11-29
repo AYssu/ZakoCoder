@@ -1321,7 +1321,7 @@ class AiController(private val context: Context, root: (String) -> File, private
     }
     fun continueBudget(): Boolean {
         if (mutable.value.active || !mutable.value.taskDiagnostic.startsWith("task_budget:")) return false
-        return send(context.getString(R.string.ai_budget_continue_prompt))
+        return beginTask(context.getString(R.string.ai_budget_continue_prompt), preserveQueue = false, keepReadOnly = true)
     }
     fun send(text: String): Boolean = beginTask(text, preserveQueue = false)
     fun sendWithSkill(text: String, skillPath: String): Boolean {
@@ -1423,7 +1423,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
         return true
     }
-    private fun beginTask(text: String, preserveQueue: Boolean, explicitSkill: String? = null): Boolean {
+    private fun beginTask(text: String, preserveQueue: Boolean, explicitSkill: String? = null, keepReadOnly: Boolean = false): Boolean {
         val id = mutable.value.projectId ?: return false
         if (globalSkillMutable.value.active || mutable.value.active || mutable.value.restoring || mutable.value.historyError || !mutable.value.configured || mutable.value.permissionsLoading || mutable.value.permissionsSaving || mutable.value.imagesLoading || mutable.value.questionContinuation != null || imageMaintenance || models.state.value.loading || models.state.value.saving || (text.isBlank() && mutable.value.pendingImages.isEmpty()) || text.length > 16000) return false
         if (!canStartTask()) {
@@ -1439,7 +1439,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
         if (!preserveQueue) liveQueue.clear()
         sessionGeneration++
-        mutable.update { it.copy(active = true, planningMode = false, interrupted = false, error = "", retryNotice = "", failureKind = null, taskDiagnostic = "", taskPrompt = text, checkpointId = null, taskUsage = AiTaskUsage(), phase = AiPhase.Requesting, plan = emptyList(), round = 0, toolCount = 0, turn = it.turn + 1, turnStatistics = it.retainedTurnStatistics(seal = true), turnTimings = (it.turnTimings + AiTurnTiming(it.turn + 1, System.currentTimeMillis())).takeLast(512)) }; append(text + mutable.value.references.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = "\n\n") { it.render() }.orEmpty(), role = AiRole.User, images = images, inputLength = text.length, inputReferences = mutable.value.references.toList())
+        mutable.update { it.copy(active = true, planningMode = keepReadOnly && it.planningMode, interrupted = false, error = "", retryNotice = "", failureKind = null, taskDiagnostic = "", taskPrompt = text, checkpointId = null, taskUsage = AiTaskUsage(), phase = AiPhase.Requesting, plan = emptyList(), round = 0, toolCount = 0, turn = it.turn + 1, turnStatistics = it.retainedTurnStatistics(seal = true), turnTimings = (it.turnTimings + AiTurnTiming(it.turn + 1, System.currentTimeMillis())).takeLast(512)) }; append(text + mutable.value.references.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = "\n\n") { it.render() }.orEmpty(), role = AiRole.User, images = images, inputLength = text.length, inputReferences = mutable.value.references.toList())
         draftImages.remove(id to mutable.value.conversationId)
         draftReferences.remove(id to mutable.value.conversationId)
         val references = mutable.value.references.toList()
