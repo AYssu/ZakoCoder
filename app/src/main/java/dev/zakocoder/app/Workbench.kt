@@ -41,7 +41,7 @@ data class BackgroundConversationNavigation(val projectId: String, val conversat
 private data class WorkbenchInitial(val projects: List<Project>, val settings: AppSettings, val installed: Boolean, val proxyDisplay: String, val environmentPresent: Boolean, val onboarding: OnboardingProgress, val removedKernelProxy: Boolean)
 
 /** Application owns work and sessions; composition only observes state and dispatches explicit actions. */
-class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.ChatTransport = dev.zakocoder.app.ai.ChatTransport(), aiConfig: dev.zakocoder.app.ai.AiConfigStore = dev.zakocoder.app.ai.AiConfigStore(context), aiPermissions: dev.zakocoder.app.ai.AiPermissionStore = dev.zakocoder.app.ai.AiPermissionStore(context), aiHistory: dev.zakocoder.app.ai.AiHistoryStore = dev.zakocoder.app.ai.AiHistoryStore(context)) {
+class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.ChatTransport = dev.zakocoder.app.ai.ChatTransport(), aiConfig: dev.zakocoder.app.ai.AiConfigStore = dev.zakocoder.app.ai.AiConfigStore(context), private val aiPermissions: dev.zakocoder.app.ai.AiPermissionStore = dev.zakocoder.app.ai.AiPermissionStore(context), aiHistory: dev.zakocoder.app.ai.AiHistoryStore = dev.zakocoder.app.ai.AiHistoryStore(context)) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val updates = dev.zakocoder.app.updates.AppUpdates(context, scope)
     val runtime = LinuxRuntime(context) { settingsRepository.loadProxyCredentials() }
@@ -560,7 +560,11 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         }
     }
     private suspend fun persist(list: List<Project>, selected: String?, afterSave: () -> Unit = {}) {
-        withContext(Dispatchers.IO) { projects.save(list); afterSave(); projects.select(selected) }
+        withContext(Dispatchers.IO) {
+            val known = mutable.value.projects.map { it.id }.toSet()
+            list.filterNot { it.id in known }.forEach { aiPermissions.initialize(it.id) }
+            projects.save(list); afterSave(); projects.select(selected)
+        }
         mutable.update { it.copy(projects = list, selectedId = selected, tools = it.bundleTools.filter { check ->
             DevelopmentTools.required(list.singleOrNull { project -> project.id == selected }?.kinds.orEmpty()).any { tool -> tool.id == check.id }
         }) }
