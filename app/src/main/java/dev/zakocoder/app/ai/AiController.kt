@@ -738,24 +738,42 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
     }
     fun deleteConversation(id: String) {
-        val current = mutable.value; val project = current.projectId ?: return
-        if (current.active || current.restoring || current.permissionsLoading || current.permissionsSaving || current.historyError) return
+        val project = mutable.value.projectId ?: return
+        scope.launch { deleteConversation(project, id) }
+    }
+
+    /** Delete the explicitly selected drawer entry without switching the active workspace. */
+    suspend fun deleteConversation(project: String, id: String): Boolean {
+        val current = mutable.value
+        if (current.active || current.restoring || current.permissionsLoading || current.permissionsSaving || current.historyError) return false
         val generation = ++sessionGeneration
         mutable.update { it.copy(permissionsLoading = true) }
-        scope.launch {
-            try {
-                val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
-                    history.delete(project, id)
-                    history.load(project, current.conversationId.takeUnless { it == id })
-                } }
-                if (sessionGeneration == generation && mutable.value.projectId == project) restore(loaded, current.policy)
-                draftImages.remove(project to id)
-                draftReferences.remove(project to id)
-                unsavedAttachmentHistories.remove(project to id)
-                threads.remove(project)
-                collectUnusedImages()
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (sessionGeneration == generation && mutable.value.projectId == project) mutable.update { it.copy(permissionsLoading = false, historyError = true, error = context.getString(R.string.ai_history_save_error)) } }
+        return try {
+            val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
+                require(history.listConversations(project).any { it.id == id })
+                history.delete(project, id)
+                if (current.projectId == project) history.load(project, current.conversationId.takeUnless { it == id }) else null
+            } }
+            if (sessionGeneration == generation && mutable.value.projectId == current.projectId) {
+                if (loaded != null) restore(loaded, current.policy)
+                else mutable.update { it.copy(permissionsLoading = false) }
+            }
+            draftImages.remove(project to id)
+            draftReferences.remove(project to id)
+            unsavedAttachmentHistories.remove(project to id)
+            threads.remove(project)
+            collectUnusedImages()
+            true
+        } catch (cancelled: CancellationException) {
+            if (sessionGeneration == generation && mutable.value.projectId == current.projectId)
+                mutable.update { it.copy(permissionsLoading = false) }
+            throw cancelled
+        } catch (_: Exception) {
+            if (sessionGeneration == generation && mutable.value.projectId == current.projectId) mutable.update {
+                it.copy(permissionsLoading = false, historyError = it.historyError || current.projectId == project,
+                    error = context.getString(R.string.ai_history_save_error))
+            }
+            false
         }
     }
     suspend fun deleteProjectHistory(id: String) {
