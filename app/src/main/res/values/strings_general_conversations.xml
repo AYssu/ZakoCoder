@@ -1,0 +1,8 @@
+<resources>
+    <string name="general_conversations">普通对话</string>
+    <string name="conversation_actions">对话操作</string>
+    <string name="conversation_move">移动到工作区</string>
+    <string name="conversation_move_detail">只移动对话和附件，不移动源码、运行任务、工具权限或旧目录的回滚记录。后续操作使用目标工作区。</string>
+    <string name="conversation_move_failed">未能移动对话。请确认任务已结束，目标工作区未达到对话上限后重试。</string>
+    <string name="conversation_move_no_workspaces">请先在工作区页面添加一个目标工作区。</string>
+</resources>

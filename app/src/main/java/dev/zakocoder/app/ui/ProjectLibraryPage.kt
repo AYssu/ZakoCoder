@@ -59,7 +59,7 @@ internal fun ProjectLibraryPage(workbench: Workbench, state: WorkbenchState, ope
     var removing by remember { mutableStateOf<Project?>(null) }
     var actions by remember { mutableStateOf<Project?>(null) }
     val assistant by workbench.ai.state.collectAsStateWithLifecycle()
-    val opened = state.projects.singleOrNull { it.id == (openedId ?: workspaceId) }
+    val opened = state.workspaces.singleOrNull { it.id == (openedId ?: workspaceId) }
     val interactive = LocalWorkbenchPageInteractive.current
     Box(Modifier.fillMaxSize()) {
     if (!directReturnToConversation || opened == null) WorkbenchRetainedPage(covered = opened != null) {
@@ -67,7 +67,7 @@ internal fun ProjectLibraryPage(workbench: Workbench, state: WorkbenchState, ope
         libraryHeader()
         Box(Modifier.padding(horizontal = 20.dp)) {
 PageHeading(stringResource(R.string.projects_title)) {
-            if (state.projects.isNotEmpty()) FilledTonalButton(shape = RoundedCornerShape(12.dp), onClick = { adding = true }, enabled = !state.busy, colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.primary)) {
+            if (state.workspaces.isNotEmpty()) FilledTonalButton(shape = RoundedCornerShape(12.dp), onClick = { adding = true }, enabled = !state.busy, colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.primary)) {
                 WorkbenchIcon(Glyph.Add, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(4.dp)); Text(stringResource(R.string.workspace_flow_add))
             }
@@ -87,7 +87,7 @@ PageHeading(stringResource(R.string.projects_title)) {
                     state.bundleTools.count { it.status == dev.zakocoder.app.runtime.ToolStatus.Ready }, dev.zakocoder.app.runtime.DevelopmentTools.catalog.size)
                 else stringResource(R.string.library_environment_short), onEnvironment)
         }
-        if (state.projects.isEmpty()) item {
+        if (state.workspaces.isEmpty()) item {
             Column(Modifier.fillMaxWidth().height(emptyHeight).padding(start = 20.dp, end = 20.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center) {
                 EmptyArtwork(Glyph.ProjectAdd)
@@ -106,7 +106,7 @@ PageHeading(stringResource(R.string.projects_title)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.workspace_flow_list), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        Text(stringResource(R.string.project_count, state.projects.size), style = MaterialTheme.typography.bodySmall, color = TertiaryText)
+                        Text(stringResource(R.string.project_count, state.workspaces.size), style = MaterialTheme.typography.bodySmall, color = TertiaryText)
                     }
                     WorkbenchTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.workspace_flow_search)) },
                         accessibilityLabel = stringResource(R.string.workspace_flow_search),
@@ -114,7 +114,7 @@ PageHeading(stringResource(R.string.projects_title)) {
                         trailingIcon = { if (query.isNotEmpty()) WorkbenchIconButton(onClick = { query = "" }) { WorkbenchIcon(Glyph.Close, description = stringResource(R.string.clear_search)) } })
                 }
             }
-            val results = state.projects.filter { it.name.contains(query, ignoreCase = true) }.sortedByDescending { it.id == state.selectedId }
+            val results = state.workspaces.filter { it.name.contains(query, ignoreCase = true) }.sortedByDescending { it.id == state.selectedId }
             if (results.isEmpty()) item { Text(stringResource(R.string.workspace_flow_search_empty), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(results, key = { it.id }) { project ->
                 HomeProjectCard(project = project, boundPath = workbench.projects.bindingPath(project.id),

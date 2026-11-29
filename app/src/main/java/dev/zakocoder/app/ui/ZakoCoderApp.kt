@@ -168,6 +168,11 @@ fun ZakoCoderApp(workbench: Workbench) {
         }
         }
     }
+    LaunchedEffect(state.loading, state.selectedId) {
+        if (!state.loading && state.selectedId == null && !state.busy) {
+            workbench.generalConversationProject()?.let { workbench.openWorkspace(it) }
+        }
+    }
     val browserNavigation by workbench.browserNavigation.collectAsStateWithLifecycle()
     LaunchedEffect(browserNavigation) {
         browserNavigation?.let { request ->

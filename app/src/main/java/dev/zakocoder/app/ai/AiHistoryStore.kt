@@ -254,17 +254,48 @@ open class AiHistoryStore(private val directory: File) {
         val list = summaries(records)
         val json = records.find { it.second.getString("id") == selected }?.second ?: records.find { it.second.getString("id") == list.firstOrNull()?.id }?.second
         metadata[projectId] = list
-        return Loaded(json?.let { checkedRecord(File(session(it.getString("id")))) { decode(it) } }, list)
+        return Loaded(json?.let { checkedRecord(File(session(it.getString("id")))) { decodeForOwner(it, projectId) } }, list)
     }
     open fun save(projectId: String, state: AiState): List<AiConversation> {
         val records = metadata[projectId] ?: summaries(records(projectId))
         require(records.size < 20 || records.any { it.id == state.conversationId })
-        val json = encode(state)
+        val json = encode(state).put("ownerProjectId", projectId)
         write(File(project(projectId), session(state.conversationId)), json)
         write(File(project(projectId), "selected.json"), JSONObject().put("schemaVersion", 1).put("id", state.conversationId))
         return (records.filterNot { it.id == state.conversationId } + AiConversation(state.conversationId, json.getString("title"), json.getLong("updated"), state.turn))
             .sortedByDescending { it.updated }.also { metadata[projectId] = it }
     }
+    /** Move only the transcript. One same-filesystem rename is the ownership commit;
+     * stale selected pointers are harmless because load falls back to a retained record.
+     * Never request ATOMIC_MOVE: that option may replace an existing destination.
+     */
+    open fun move(source: String, conversation: String, destination: String) {
+        require(source != destination)
+        val file = File(project(source), session(conversation))
+        val json = checkedRecord(file) { read(file).also { require(it.getString("id") == conversation) } }
+        val state = decodeForOwner(json, source)
+        require(!state.active && state.questionContinuation == null && state.queuedMessages.none { it.status == AiQueuedStatus.Pending })
+        val target = File(project(destination), session(conversation))
+        val destinationRecords = listConversations(destination)
+        require(destinationRecords.size < 20 && destinationRecords.none { it.id == conversation })
+        // Tag legacy records before relocating. Failure at this step changes metadata only.
+        if (!json.has("ownerProjectId")) write(file, json.put("ownerProjectId", source))
+        check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs())
+        Files.move(file.toPath(), target.toPath())
+        metadata.remove(source)
+        metadata.remove(destination)
+    }
+
+    private fun decodeForOwner(json: JSONObject, projectId: String): AiState {
+        val state = decode(json)
+        val origin = json.optString("ownerProjectId")
+        if (origin.isEmpty() || origin == projectId) return state
+        // Chat history and attachments travel; grants, old-root rollback and pending work don't.
+        return state.copy(checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
+            references = emptyList(), queuedMessages = emptyList(), questionContinuation = null,
+            taskRecovery = "", recoveryNotes = (state.recoveryNotes + "This conversation was moved to another work directory. Previous tool outputs describe the previous directory. Inspect current files before acting; old rollback checkpoints and permissions do not transfer.").takeLast(4))
+    }
+
     open fun select(projectId: String, conversation: String) {
         val file = File(project(projectId), session(conversation))
         require(file.exists() || File(file.path + ".bak").exists())

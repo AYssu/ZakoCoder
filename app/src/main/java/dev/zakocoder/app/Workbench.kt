@@ -30,7 +30,10 @@ import kotlinx.coroutines.sync.withLock
     val tools: List<ToolCheck> = emptyList(), val bundleTools: List<ToolCheck> = emptyList(), val plans: List<DependencyPlan> = emptyList(),
     val plansProjectId: String? = null, val checkingPlans: Boolean = false, val plansError: Boolean = false,
     val settings: AppSettings = AppSettings(), val proxyDisplay: String = "", val sessions: List<TerminalItem> = emptyList(), val terminalRevision: Int = 0,
- ) { val project get() = projects.singleOrNull { it.id == selectedId } }
+ ) {
+    val project get() = projects.singleOrNull { it.id == selectedId }
+    val workspaces get() = projects.filterNot { it.general }
+}
 
 data class BackgroundConversationNavigation(val projectId: String, val conversationId: String,
     val requestId: String = java.util.UUID.randomUUID().toString())
@@ -615,6 +618,47 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
             }
         }
     }
+    /** A private chat work directory is an internal owner, never a user workspace card. */
+    suspend fun generalConversationProject(): String? = withContext(Dispatchers.Main.immediate) {
+        val current = mutable.value
+        if (current.loading || current.busy || projectTasksActive() || git.state.value.busy) return@withContext null
+        current.projects.singleOrNull { it.general }?.let { return@withContext it.id }
+        val assistant = ai.state.value
+        if (assistant.active || assistant.restoring || assistant.permissionsLoading || assistant.permissionsSaving) return@withContext null
+        mutable.update { it.copy(busy = true) }
+        try {
+            withContext(NonCancellable) {
+                val project = withContext(Dispatchers.IO) { projects.create(context.getString(R.string.general_conversations)).copy(general = true) }
+                persist(mutable.value.projects + project, mutable.value.selectedId)
+                project.id
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            mutable.update { it.copy(message = context.getString(R.string.drawer_open_failed), messageIsError = true) }
+            null
+        } finally { mutable.update { it.copy(busy = false) } }
+    }
+
+    fun newGeneralConversation() {
+        scope.launch {
+            val id = generalConversationProject() ?: return@launch
+            if (!openWorkspace(id)) return@launch
+            val ready = withTimeoutOrNull(20000) {
+                kotlinx.coroutines.flow.combine(state, ai.state) { app, chat -> !app.busy && app.selectedId == id && chat.projectId == id && !chat.permissionsLoading && !chat.restoring }.first { it }
+            } ?: return@launch
+            if (ready) ai.conversation()
+        }
+    }
+
+    suspend fun moveConversation(source: String, conversation: String, destination: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        val current = mutable.value
+        if (current.loading || current.busy || projectTasksActive() || git.state.value.busy || source == destination ||
+            current.projects.none { it.id == source } || current.projects.none { it.id == destination }) return@withContext false
+        mutable.update { it.copy(busy = true) }
+        try { ai.moveConversation(source, conversation, destination) }
+        finally { mutable.update { it.copy(busy = false) } }
+    }
+
     fun select(id: String) = run(R.string.select_project) { persist(mutable.value.projects, id) }
 
     /**

@@ -182,7 +182,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                 }
             }
-            WorkbenchIconButton(onClick = { workbench.ai.conversation(); readingPaused = false; follow = true }, enabled = project != null && !state.active && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving && !state.historyError) { WorkbenchIcon(Glyph.Add, description = stringResource(R.string.ai_new_conversation)) }
+            WorkbenchIconButton(onClick = { workbench.newGeneralConversation(); readingPaused = false; follow = true }, enabled = !workbenchState.loading && !workbenchState.busy && !state.active && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving && !state.historyError) { WorkbenchIcon(Glyph.Add, description = stringResource(R.string.ai_new_conversation)) }
             Box {
                 WorkbenchIconButton(onClick = { more = true }) { WorkbenchIcon(Glyph.More, description = stringResource(R.string.ai_more)) }
                 WorkbenchActionMenu(expanded = more && pageInteractive, onDismissRequest = { more = false }, items = listOf(
@@ -373,7 +373,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     if (id in setOf(AiSlashCommandId.New, AiSlashCommandId.Rename, AiSlashCommandId.Compact, AiSlashCommandId.Thinking, AiSlashCommandId.Export, AiSlashCommandId.Import, AiSlashCommandId.Recap) && commandBusy) {
                         slashError = R.string.ai_slash_busy; return
                     }
-                    if (id in setOf(AiSlashCommandId.New, AiSlashCommandId.Sessions, AiSlashCommandId.Rename, AiSlashCommandId.Compact, AiSlashCommandId.Permissions, AiSlashCommandId.Export, AiSlashCommandId.Import, AiSlashCommandId.Recap) && project == null) {
+                    if (id in setOf(AiSlashCommandId.Sessions, AiSlashCommandId.Rename, AiSlashCommandId.Compact, AiSlashCommandId.Permissions, AiSlashCommandId.Export, AiSlashCommandId.Import, AiSlashCommandId.Recap) && project == null) {
                         slashError = R.string.select_project_first; return
                     }
                     if (id in setOf(AiSlashCommandId.Thinking, AiSlashCommandId.Compact) && !state.configured) {
@@ -381,8 +381,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                     when (id) {
                         AiSlashCommandId.New -> {
-                            if (state.conversations.size >= 20) { slashError = R.string.ai_history_limit; return }
-                            workbench.ai.conversation()
+                            workbench.newGeneralConversation()
                         }
                         AiSlashCommandId.Sessions -> history = true
                         AiSlashCommandId.Model -> modelPicker = true
@@ -554,11 +553,11 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     if (state.approval == null) inspecting?.let { review -> AiCodeReview(review, workbench.editor.languages) { inspecting = null } }
     if (choose) WorkbenchSheet(stringResource(R.string.select_project), { choose = false }) {
         val finish = LocalWorkbenchSheetAction.current
-        if (workbenchState.projects.isEmpty()) {
+        if (workbenchState.workspaces.isEmpty()) {
             Text(stringResource(R.string.ai_no_projects), style = MaterialTheme.typography.bodyMedium)
             WorkbenchPrimaryButton(onClick = { finish { onProjects() } }) { Text(stringResource(R.string.ai_select_project_first)) }
         }
-        workbenchState.projects.forEach { item -> WorkbenchTextButton(onClick = { if (workbench.openWorkspace(item.id)) finish {} else messageActionError = true }) { Text(item.name) } }
+        workbenchState.workspaces.forEach { item -> WorkbenchTextButton(onClick = { if (workbench.openWorkspace(item.id)) finish {} else messageActionError = true }) { Text(item.name) } }
     }
     state.approval?.let { approval ->
         fun currentApproval() = workbench.ai.state.value.let {

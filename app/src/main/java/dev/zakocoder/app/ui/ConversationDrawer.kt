@@ -45,6 +45,10 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
     var expanded by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var initialized by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var moving by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var moveBusy by remember { mutableStateOf(false) }
+    var moveFailed by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
     var deleteBusy by remember { mutableStateOf(false) }
     var deleteFailed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
@@ -54,7 +58,7 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
             expanded = listOfNotNull(state.selectedId); initialized = true
         }
     }
-    val canCreate = !deleteBusy && !busy && !state.busy && !threads.locked && !threads.loading && !threads.historyError
+    val canCreate = !creating && !moveBusy && !deleteBusy && !busy && !state.busy && !threads.locked && !threads.loading && !threads.historyError
     if (searching) ConversationSearchSheet(state.projects,
         search = { query -> workbench.ai.searchConversations(state.projects.map { it.id }, query) },
         onHit = { project, conversation, entry ->
@@ -64,8 +68,13 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
         }, onDismiss = onSearchDismiss)
     deleting?.let { (project, conversation) ->
         WorkbenchAlertDialog(onDismissRequest = { if (!deleteBusy) deleting = null },
-            title = { Text(stringResource(R.string.ai_history_delete)) },
-            text = { Text(stringResource(R.string.ai_history_delete_detail)) },
+            title = { Text(stringResource(R.string.conversation_actions)) },
+            text = { Column {
+                Text(stringResource(R.string.ai_history_delete_detail))
+                WorkbenchTextButton(enabled = canCreate, onClick = { deleting = null; moveFailed = false; moving = project to conversation }) {
+                    Text(stringResource(R.string.conversation_move))
+                }
+            } },
             confirmButton = { WorkbenchDialogButton(enabled = canCreate && !deleteBusy, onClick = {
                 deleteBusy = true
                 deleting = null
@@ -78,8 +87,38 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
             }) { Text(stringResource(R.string.ai_history_delete), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { WorkbenchDialogButton(enabled = !deleteBusy, onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } })
     }
+    moving?.let { (source, conversation) ->
+        WorkbenchAlertDialog(onDismissRequest = { if (!moveBusy) moving = null },
+            title = { Text(stringResource(R.string.conversation_move)) },
+            text = { Column {
+                Text(stringResource(R.string.conversation_move_detail), style = MaterialTheme.typography.bodySmall)
+                val destinations = state.workspaces.filterNot { it.id == source }
+                if (destinations.isEmpty()) Text(stringResource(R.string.conversation_move_no_workspaces))
+                destinations.forEach { target ->
+                    WorkbenchTextButton(enabled = canCreate, onClick = {
+                        moveBusy = true
+                        scope.launch {
+                            try {
+                                val moved = workbench.moveConversation(source, conversation, target.id)
+                                moveFailed = !moved
+                                if (moved) { revision++; moving = null; onOpen(target.id, conversation) }
+                            } finally { moveBusy = false }
+                        }
+                    }) { Text(target.name) }
+                }
+                if (moveBusy) WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
+                if (moveFailed) Text(stringResource(R.string.conversation_move_failed), color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = {},
+            dismissButton = { WorkbenchDialogButton(enabled = !moveBusy, onClick = { moving = null }) { Text(stringResource(R.string.cancel)) } })
+    }
     Column(Modifier.fillMaxSize()) {
-        WorkbenchTextButton(onClick = { state.selectedId?.let { onOpen(it, null) } ?: onManage() }, enabled = canCreate,
+        WorkbenchTextButton(onClick = {
+            creating = true
+            scope.launch { try {
+                workbench.generalConversationProject()?.let { onOpen(it, null) } ?: run { deleteFailed = true }
+            } finally { creating = false } }
+        }, enabled = canCreate,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 48.dp)) {
             WorkbenchIcon(Glyph.Add, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -100,7 +139,7 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
                 Text(stringResource(R.string.drawer_no_workspaces), Modifier.padding(24.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            itemsIndexed(state.projects, key = { _, project -> project.id }) { index, project ->
+            itemsIndexed(state.projects.sortedByDescending { it.general }, key = { _, project -> project.id }) { index, project ->
                 val open = project.id in expanded
                 val current = threads.project == project.id
                 var stored by remember(project.id) { mutableStateOf<List<AiConversation>>(emptyList()) }
