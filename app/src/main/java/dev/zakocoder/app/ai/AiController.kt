@@ -749,21 +749,25 @@ class AiController(private val context: Context, root: (String) -> File, private
         val generation = ++sessionGeneration
         mutable.update { it.copy(permissionsLoading = true) }
         return try {
-            val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
-                require(history.listConversations(project).any { it.id == id })
-                history.delete(project, id)
-                if (current.projectId == project) history.load(project, current.conversationId.takeUnless { it == id }) else null
-            } }
-            if (sessionGeneration == generation && mutable.value.projectId == current.projectId) {
-                if (loaded != null) restore(loaded, current.policy)
-                else mutable.update { it.copy(permissionsLoading = false) }
+            // Confirmation can outlive its UI scope. Once disk deletion starts, finish
+            // restoring memory and invalidating caches so navigation cannot resurrect it.
+            withContext(NonCancellable) {
+                val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
+                    require(history.listConversations(project).any { it.id == id })
+                    history.delete(project, id)
+                    if (current.projectId == project) history.load(project, current.conversationId.takeUnless { it == id }) else null
+                } }
+                if (sessionGeneration == generation && mutable.value.projectId == current.projectId) {
+                    if (loaded != null) restore(loaded, current.policy)
+                    else mutable.update { it.copy(permissionsLoading = false) }
+                }
+                draftImages.remove(project to id)
+                draftReferences.remove(project to id)
+                unsavedAttachmentHistories.remove(project to id)
+                threads.remove(project)
+                collectUnusedImages()
+                true
             }
-            draftImages.remove(project to id)
-            draftReferences.remove(project to id)
-            unsavedAttachmentHistories.remove(project to id)
-            threads.remove(project)
-            collectUnusedImages()
-            true
         } catch (cancelled: CancellationException) {
             if (sessionGeneration == generation && mutable.value.projectId == current.projectId)
                 mutable.update { it.copy(permissionsLoading = false) }
