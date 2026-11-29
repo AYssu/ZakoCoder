@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewRootForTest
@@ -358,13 +359,17 @@ class EditorUpdatePolishDeviceTest {
             scenario.onActivity { it.setContent { Theme(dark) {
                 CompositionLocalProvider(LocalUriHandler provides handler) {
                     val release = AppRelease("v0.1.5", notes, false, ReleaseAsset("app.apk", "", 12_000_000), ReleaseAsset("SHA256SUMS.txt", "", 100))
-                    UpdateContent(UpdateState(initialized = true, currentVersion = "0.1.4", phase = UpdatePhase.Available, release = release), { _, _ -> }, {}, {}, {}, {})
+                    // A compact phone must scroll the notes before activating their link.
+                    Box(Modifier.requiredHeight(400.dp)) {
+                        UpdateContent(UpdateState(initialized = true, currentVersion = "0.1.4", phase = UpdatePhase.Available, release = release), { _, _ -> }, {}, {}, {}, {})
+                    }
                 }
             } } }
             await("headings and lists rendered without Markdown delimiters") { has("本次更新") && has("修复连接失败") && has("查看说明") }
             assertFalse(has("## 本次更新"))
             assertTrue(has("功能")); assertTrue(has("快捷输入"))
             assertTrue(nodes { all -> all.any { text(it).contains("git status") } })
+            UpgradeUiHarness().reveal("查看说明")
             capture("updates-${if (dark) "night" else "day"}")
             val before = opened.size
             // Selectable Markdown exposes link actions on dedicated accessibility nodes;
