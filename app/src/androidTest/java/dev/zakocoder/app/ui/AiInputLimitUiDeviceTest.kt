@@ -106,7 +106,11 @@ class AiInputLimitUiDeviceTest {
                         }
                         ui.capture("input-limit/${if (dark) "night" else "day"}-oversized")
                         setText("更大的粘贴".repeat(20000))
-                        ui.await("Rejected paste explained") { ui.has(context.getString(R.string.ai_input_paste_rejected, 64000)) }
+                        try { ui.await("Rejected paste explained") { ui.has(context.getString(R.string.ai_input_paste_rejected, 64000)) } } catch (error: Throwable) {
+                            ui.capture("input-limit/rejected-failure")
+                            println("REJECTED_DEBUG lengths=" + nodes { all -> all.filter { it.config.getOrNull(SemanticsActions.SetText) != null }.map { it.config.getOrNull(SemanticsProperties.EditableText)?.text?.length } })
+                            throw error
+                        }
                         nodes { all -> assertEquals(large, field(all).config[SemanticsProperties.EditableText].text) }
                         val sample = "srcRkpProbe.java:Read-only file syst em[X]解压失败/unzip failed[进程结束（error 1）-按回车关闭]"
                         setText(sample)

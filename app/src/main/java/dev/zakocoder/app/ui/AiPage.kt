@@ -331,11 +331,28 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         AiTaskQueuePanel(state.queuedMessages, state.active, enabled = !state.restoring && !state.historyError && !state.permissionsLoading && !state.permissionsSaving && state.questionContinuation == null,
             onCancel = workbench.ai::cancelQueued, onStart = { if (!workbench.ai.startQueued(it)) messageActionError = true })
         composerState.SaveableStateProvider("${state.projectId}:${state.conversationId}") {
-        var input by rememberSaveable { mutableStateOf("") }
+        val editor by rememberSaveable(stateSaver = ComposerDraft.Saver) { mutableStateOf(androidx.compose.foundation.text.input.TextFieldState()) }
+        val draft: ComposerDraft = remember(editor) { ComposerDraft(editor) }
+        var input: String by draft
+        val rejectedPastes = remember { kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+        DisposableEffect(rejectedPastes) { onDispose { rejectedPastes.close() } }
+        val inputTransformation = remember(editor, rejectedPastes) {
+            androidx.compose.foundation.text.input.InputTransformation {
+                if (length > 64000) {
+                    revertAllChanges()
+                    rejectedPastes.trySend(originalText.toString())
+                }
+            }
+        }
         var pasteRejected by remember(input) { mutableStateOf(false) }
         var slashAction by rememberSaveable { mutableStateOf<AiSlashCommandId?>(null) }
         var slashArgument by remember { mutableStateOf("") }
-        var slashError by remember { mutableStateOf<Int?>(null) }
+        val draftError: ComposerDraftError = remember(editor) { ComposerDraftError(editor) }
+        var slashError: Int? by draftError
+        val onRejectedPaste by rememberUpdatedState<(String) -> Unit>({ previous -> if (input == previous) pasteRejected = true })
+        LaunchedEffect(rejectedPastes) {
+            for (previous in rejectedPastes) onRejectedPaste(previous)
+        }
         var explicitSkillPath by remember { mutableStateOf<String?>(null) }
         var explicitSkillTask by remember { mutableStateOf("") }
         val parsedInput = remember(input) { AiSlashCommands.parse(input) }
@@ -397,8 +414,8 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                 }
             }
         }
-        if (slashError != null) Text(stringResource(requireNotNull(slashError)), fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        slashError?.let { error -> Text(stringResource(error), fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         val skillDiscovery = slashAction == AiSlashCommandId.Skill || input.trimStart().startsWith("/skill", ignoreCase = true)
         LaunchedEffect(skillDiscovery) { if (skillDiscovery && !globalSkills.skillsInitialized) workbench.ai.refreshGlobalSkills() }
         AiSlashMenu(input, slashSkills, onChoose = { value ->
@@ -444,7 +461,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
             if (it.length <= 64000) { input = it; slashError = null; pasteRejected = false }
             else pasteRejected = true
         },
-            focusDismissState = composerFocusDismiss, modifier = Modifier.padding(bottom = 4.dp),
+            focusDismissState = composerFocusDismiss, editor = editor, inputTransformation = inputTransformation, modifier = Modifier.padding(bottom = 4.dp),
             inputEnabled = state.questionContinuation == null && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving,
             awaitingAnswer = state.questionContinuation != null,
             attachEnabled = project != null && !state.active && state.questionContinuation == null && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving,
