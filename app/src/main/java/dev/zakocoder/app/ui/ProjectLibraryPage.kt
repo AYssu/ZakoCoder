@@ -122,9 +122,9 @@ PageHeading(stringResource(R.string.projects_title)) {
                     runningTerminals = state.sessions.count { it.projectId == project.id && it.session.isRunning },
                     enabled = !state.busy && (assistant.projectId == project.id ||
                         (!assistant.active && !assistant.restoring && !assistant.permissionsLoading && !assistant.permissionsSaving)),
-                    onOpen = { if (workbench.openWorkspace(project.id)) { clearNavigationFocus(); onWorkspace(project.id) } },
+                    onOpen = { clearNavigationFocus(); onAi(project.id) },
                     onActions = { clearNavigationFocus(); actions = project },
-                    onAi = { if (workbench.openWorkspace(project.id)) { clearNavigationFocus(); onWorkspace(project.id) } },
+                    onAi = { clearNavigationFocus(); onAi(project.id) },
                     onTerminal = { clearNavigationFocus(); onTerminal(project.id) })
             }
             item { Text(stringResource(R.string.workspace_flow_list_hint), Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = TertiaryText, textAlign = TextAlign.Center) }
@@ -175,7 +175,7 @@ PageHeading(stringResource(R.string.projects_title)) {
         })
     actions?.let { project -> WorkbenchSheet(project.name, { actions = null }) {
         val finish = LocalWorkbenchSheetAction.current
-        WorkbenchPrimaryButton(shape = RoundedCornerShape(12.dp), onClick = { finish { if (workbench.openWorkspace(project.id)) { clearNavigationFocus(); onWorkspace(project.id) } } }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.workspace_flow_open)) }
+        WorkbenchPrimaryButton(shape = RoundedCornerShape(12.dp), onClick = { finish { clearNavigationFocus(); onAi(project.id) } }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.workspace_flow_open)) }
         WorkbenchSecondaryButton(shape = RoundedCornerShape(12.dp), onClick = { finish { if (workbench.openWorkspace(project.id)) { clearNavigationFocus(); onOpened(project.id) } } }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.browse_project, project.name))
         }

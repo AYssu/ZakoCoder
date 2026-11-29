@@ -566,9 +566,11 @@ WorkbenchEntrance("assistant", assistantReady, animate = entryAnimationFinished.
                 when (AppDestination.valueOf(shownDestination)) {
                     AppDestination.Project -> ProjectLibraryPage(workbench, state, openedProjectId, { openedProjectId = it; if (it != null) workspaceId = it; referencedPath = null },
                         onEnvironment = { page = AppDestination.Environment }, onAi = { id ->
-                            if (state.selectedId == id && workbench.ai.state.value.projectId == id && !workbench.ai.state.value.permissionsLoading) {
+                            if (workbench.openWorkspace(id)) {
+                                workspaceFromAssistant = false
+                                workspaceId = null; openedProjectId = null; referencedPath = null
                                 page = AppDestination.Ai
-                            } else if (workbench.openWorkspace(id)) { workspaceId = id; openedProjectId = null }
+                            }
                         },
                         workspaceId = workspaceId, onWorkspace = { workspaceId = it },
                         libraryHeader = destinationHeader, directReturnToConversation = workspaceFromAssistant,
