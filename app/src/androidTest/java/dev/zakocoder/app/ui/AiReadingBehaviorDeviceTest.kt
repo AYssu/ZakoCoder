@@ -648,7 +648,7 @@ class AiReadingBehaviorDeviceTest {
     @Test(timeout = 120000) fun oversizedMessageCodeCopyIsExplicitlyOnlyPreview() {
         val source = "```kotlin\n" + (1..5000).joinToString("\n") { "val line$it = \"source-$it\"" } + "\n```"
         assertTrue(source.length > AiTextPages.MARKDOWN_LIMIT)
-        val expectedCode = (AiMarkdownDocument.parse(source.take(AiTextPages.MARKDOWN_LIMIT)).firstChild as org.commonmark.node.FencedCodeBlock).literal
+        val expectedCode = (AiMarkdownDocument.parse(AiTextPages.preview(source)).firstChild as org.commonmark.node.FencedCodeBlock).literal
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { Theme {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { AiMarkdown(source) {} }

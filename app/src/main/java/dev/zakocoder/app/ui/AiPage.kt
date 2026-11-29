@@ -649,6 +649,9 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
         entry.originalInput + entry.inputReferences.filter { it.attachment == null }.takeIf { it.isNotEmpty() }
             ?.joinToString("\n\n", prefix = "\n\n") { it.render() }.orEmpty()
     } else entry.text
+    val userPreview = remember(visibleUserText) { AiTextPages.preview(visibleUserText) }
+    var userFullText by rememberSaveable(entry.id) { mutableStateOf(false) }
+    if (userFullText) AiFullText(visibleUserText) { userFullText = false }
     var wasLive by remember(entry.id) { mutableStateOf(responseStreaming) }
     var settled by remember(entry.id) { mutableStateOf(!responseStreaming) }
     LaunchedEffect(entry.text, responseStreaming) {
@@ -674,6 +677,11 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
                     }
                 } }
             }
+            if (userPreview.length < visibleUserText.length) {
+                Text(stringResource(R.string.ai_markdown_partial, userPreview.length, visibleUserText.length), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                WorkbenchTextButton(onClick = { onReadingInteraction(); userFullText = true }) { Text(stringResource(R.string.ai_full_text_open)) }
+            }
             // Sent image metadata remains attached to this user turn after restart.
             var actions by remember(entry.id) { mutableStateOf(false) }
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
@@ -682,7 +690,7 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
                 } else Surface(onClick = { actions = true }, shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
                     color = if (LocalWorkbenchDark.current) androidx.compose.ui.graphics.Color(0xFF1C2636) else androidx.compose.ui.graphics.Color(0xFFE9ECF2), modifier = Modifier.widthIn(max = minOf(maxWidth * .84f, 420.dp))) {
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        if (visibleUserText.isNotEmpty()) Text(visibleUserText, Modifier.padding(horizontal = 14.dp, vertical = 11.dp), fontSize = 12.sp, lineHeight = 18.sp)
+                        if (visibleUserText.isNotEmpty()) Text(userPreview, Modifier.padding(horizontal = 14.dp, vertical = 11.dp), fontSize = 12.sp, lineHeight = 18.sp)
                     }
                 }
                 MessageCopyPopup(expanded = actions, onDismiss = { actions = false },

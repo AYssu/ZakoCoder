@@ -47,7 +47,7 @@ internal object AiMarkdownDocument {
         val pending = java.util.ArrayDeque<Node>().apply { add(parsed) }
         while (pending.isNotEmpty()) {
             val node = pending.removeLast()
-            if (++count > 8000) return Document().apply { appendChild(org.commonmark.node.Paragraph().apply { appendChild(org.commonmark.node.Text(text)) }) }
+            if (++count > 600) return Document().apply { appendChild(org.commonmark.node.Paragraph().apply { appendChild(org.commonmark.node.Text(text)) }) }
             children(node).forEach(pending::add)
         }
         return parsed
@@ -74,7 +74,9 @@ internal fun AiMarkdown(
     revealRequest: String? = null,
     onLink: (String) -> Unit,
 ) {
-    var document by remember { mutableStateOf(AiMarkdownCache.get(text.take(AiTextPages.MARKDOWN_LIMIT))) }
+    val preview = remember(text) { AiTextPages.preview(text) }
+    val sourceLimited = preview.length < text.length
+    var document by remember { mutableStateOf(AiMarkdownCache.get(preview)) }
     val selection = rememberSelectionState()
     var heldDocument by remember { mutableStateOf<Node?>(null) }
     var heldLength by remember { mutableIntStateOf(0) }
@@ -94,7 +96,7 @@ internal fun AiMarkdown(
         if (revealRequest != null) { selection.clear(); heldDocument = null; pressed = false }
     }
     var fullTextLength by rememberSaveable { mutableStateOf<Int?>(null) }
-    val current by rememberUpdatedState(text)
+    val current by rememberUpdatedState(preview)
     LaunchedEffect(Unit) {
         // Parsing is decoupled from the display frame clock and never runs on the UI thread.
         snapshotFlow { current.take(AiTextPages.MARKDOWN_LIMIT) }.sample(64).onStart { emit(current.take(AiTextPages.MARKDOWN_LIMIT)) }.distinctUntilChanged().conflate().collect { source ->
@@ -102,8 +104,8 @@ internal fun AiMarkdown(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (text.length > AiTextPages.MARKDOWN_LIMIT) {
-            Text(stringResource(R.string.ai_markdown_partial, AiTextPages.MARKDOWN_LIMIT, text.length),
+        if (sourceLimited) {
+            Text(stringResource(R.string.ai_markdown_partial, preview.length, text.length),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             WorkbenchSecondaryButton(onClick = { onReadingInteraction(); fullTextLength = text.length }) { Text(stringResource(R.string.ai_full_text_open)) }
         }
@@ -128,7 +130,7 @@ internal fun AiMarkdown(
                         blocks.forEachIndexed { index, block -> key(index, block.javaClass) {
                             ProcessArrival(live) {
                                 CompositionLocalProvider(LocalTextArrival provides (live && index == blocks.lastIndex)) {
-                                    MarkdownBlock(block, onLink, 0, projectId, onOpenProjectPath, streaming, text.length > AiTextPages.MARKDOWN_LIMIT, onReadingInteraction, bodyFontSize)
+                                    MarkdownBlock(block, onLink, 0, projectId, onOpenProjectPath, streaming, sourceLimited, onReadingInteraction, bodyFontSize)
                                 }
                             }
                         } }
@@ -140,7 +142,7 @@ internal fun AiMarkdown(
                 Text(stringResource(R.string.ai_latest))
             }
         }
-        if (text.length > AiTextPages.MARKDOWN_LIMIT) {
+        if (sourceLimited) {
             TextButton(onClick = { onReadingInteraction(); fullTextLength = text.length }) { Text(stringResource(R.string.ai_full_text_open)) }
         }
     }
