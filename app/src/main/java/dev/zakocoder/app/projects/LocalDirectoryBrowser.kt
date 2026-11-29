@@ -33,6 +33,29 @@ internal class LocalDirectoryBrowser(
     /** Navigation starts with one page; refreshing the same folder retains its identity. */
     fun open(path: String? = null) = load(path, 200, path != null && path == mutable.value.current?.path)
 
+    fun createFolder(name: String) {
+        val current = mutable.value
+        if (current.loading || current.current == null) return
+        val owner = ++generation
+        job?.cancel()
+        mutable.value = current.copy(loading = true, selectable = false, error = "")
+        job = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val parent = File(current.current.path)
+                    val roots = volumes().map { it.canonicalFile }
+                    require(roots.any { parent.canonicalFile.toPath().startsWith(it.toPath()) })
+                    require(!Files.isSymbolicLink(parent.toPath()))
+                    createLocalFolder(parent, name)
+                }
+                if (owner == generation) open(current.current.path)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (owner == generation) mutable.value = current.copy(error = context.getString(R.string.local_browser_create_failed))
+            }
+        }
+    }
+
     fun more() {
         val current = mutable.value
         if (current.loading || !current.truncated || current.current == null) return
@@ -75,4 +98,14 @@ internal class LocalDirectoryBrowser(
             if (owner == generation) mutable.value = next
         }
     }
+}
+
+/** Reject separators and existing targets; creation never replaces another entry. Blocking IO. */
+internal fun createLocalFolder(parent: File, name: String): File {
+    require(name.isNotBlank() && name == name.trim() && name.length <= 128)
+    require(name !in setOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() })
+    require(parent.isDirectory && !Files.isSymbolicLink(parent.toPath()) && parent.canonicalFile == parent.absoluteFile)
+    val target = File(parent.canonicalFile, name)
+    Files.createDirectory(target.toPath())
+    return target
 }

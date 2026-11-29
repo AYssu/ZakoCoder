@@ -34,6 +34,8 @@ internal fun LocalProjectBindingSheet(enabled: Boolean, onDismiss: () -> Unit, o
     val state by browser.state.collectAsState()
     var permissionRevision by remember { mutableIntStateOf(0) }
     var permissionError by remember { mutableStateOf(false) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var folderName by remember { mutableStateOf("") }
     fun hasAccess(): Boolean = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     val authorized = remember(permissionRevision) { hasAccess() }
@@ -79,6 +81,11 @@ internal fun LocalProjectBindingSheet(enabled: Boolean, onDismiss: () -> Unit, o
                     Text(state.current?.path.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            WorkbenchTextButton(onClick = { folderName = ""; creatingFolder = true },
+                enabled = enabled && !state.loading && state.current != null) {
+                WorkbenchIcon(Glyph.Add, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.local_browser_create_folder))
+            }
             if (state.parent != null) WorkbenchTextButton(onClick = { state.parent?.let(browser::open) }, enabled = enabled && !state.loading) {
                 WorkbenchIcon(Glyph.Back, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.local_browser_up))
             }
@@ -114,6 +121,15 @@ internal fun LocalProjectBindingSheet(enabled: Boolean, onDismiss: () -> Unit, o
                 enabled = enabled && !state.loading && state.selectable, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp)) { Text(stringResource(R.string.local_browser_use)) }
         }
+        if (creatingFolder) WorkbenchAlertDialog(
+            onDismissRequest = { creatingFolder = false },
+            title = { Text(stringResource(R.string.local_browser_create_folder)) },
+            text = { WorkbenchTextField(folderName, { folderName = it }, singleLine = true,
+                label = stringResource(R.string.local_browser_folder_name)) },
+            confirmButton = { WorkbenchTextButton(onClick = {
+                browser.createFolder(folderName); creatingFolder = false
+            }, enabled = folderName.isNotBlank()) { Text(stringResource(R.string.local_browser_create_folder)) } },
+            dismissButton = { WorkbenchTextButton(onClick = { creatingFolder = false }) { Text(stringResource(R.string.cancel)) } })
         if (permissionError) Text(stringResource(R.string.local_project_storage_error), color = MaterialTheme.colorScheme.error)
     }
 }
