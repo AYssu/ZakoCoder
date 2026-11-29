@@ -33,13 +33,24 @@ private fun diagnosticCode(value: String): DiagnosticCode? = when (value) {
     "malformed_json", "invalid_response_structure", "missing_body" -> DiagnosticCode.MalformedResponse
     "invalid_request_configuration", "invalid_proxy" -> DiagnosticCode.InvalidConfiguration
     "network_io_failed" -> DiagnosticCode.Io
-    else -> null
+    // Wire-level rejections stay bucketed: the code is a fixed label, never provider text.
+    else -> when {
+        value.contains("identity") || value.startsWith("duplicate_tool_id") ||
+            value.startsWith("incomplete_tool_identity") || value.startsWith("invalid_tool_identity") -> DiagnosticCode.ProtocolIdentity
+        value.contains("snapshot") || value.contains("incomplete_output_item") -> DiagnosticCode.ProtocolSnapshot
+        value.contains("unsupported") || value.contains("unknown_output_item") || value.contains("type_mismatch") -> DiagnosticCode.ProtocolUnsupported
+        value.startsWith("responses_") || value.startsWith("chat_") || value.startsWith("anthropic_") ||
+            value.startsWith("gemini_") || value.startsWith("provider_") || value.startsWith("unexpected_") ||
+            value.startsWith("invalid_") || value.startsWith("tool_") -> DiagnosticCode.ProtocolPayload
+        else -> null
+    }
 }
 
 data class AiCall(val id: String, val name: String, val arguments: String)
 /** Provider reasoning is opaque protocol context, never an assistant's displayed answer. */
-data class AiReply(val text: String, val calls: List<AiCall>, val reasoningContent: String? = null, val responsesOutput: String? = null, val providerOutput: String? = null, val providerProtocol: String? = null, val chatReasoningDetails: String? = null) {
+data class AiReply(val text: String, val calls: List<AiCall>, val reasoningContent: String? = null, val responsesOutput: String? = null, val providerOutput: String? = null, val providerProtocol: String? = null, val chatReasoningDetails: String? = null, val replayOwner: String? = null) {
     fun asAssistantMessage(): JSONObject = JSONObject().put("role", "assistant").put("content", text).apply {
+        replayOwner?.let { put(AiProtocolHistory.OWNER_KEY, it) }
         reasoningContent?.let { put("reasoning_content", it) }
         if (calls.isNotEmpty()) put("tool_calls", JSONArray(calls.map { call ->
             JSONObject().put("id", call.id).put("type", "function")
@@ -175,7 +186,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
                 // A successful empty replacement must not leave an earlier failed answer visible.
                 beginReplacement()
                 trace.finish(DiagnosticOutcome.Succeeded)
-                return@withContext reply
+                return@withContext reply.copy(replayOwner = AiProtocolHistory.owner(frozenConfig))
             } catch (cancelled: CancellationException) { trace.finish(DiagnosticOutcome.Cancelled, AiFailure.Cancelled); throw cancelled }
             catch (error: AiTransportException) {
                 trace.finish(DiagnosticOutcome.Failed, error.kind, diagnosticCode(error.diagnostic))
@@ -233,8 +244,8 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
             else -> "invalid_response_structure"
         }
         val imageMessages = wireImageMessages(messages, imageData)
-        val wireMessages = AiProtocolHistory.messages(imageMessages.messages, config.protocol)
-        val diagnosticMessages = AiProtocolHistory.messages(imageMessages.diagnosticMessages, config.protocol)
+        val wireMessages = AiProtocolHistory.messages(imageMessages.messages, config)
+        val diagnosticMessages = AiProtocolHistory.messages(imageMessages.diagnosticMessages, config)
         var address = ""
         val body = try {
             address = AiProviderRouting.requestUrl(config)
