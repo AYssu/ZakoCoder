@@ -22,6 +22,10 @@ class AiPermissionStore(context: Context, name: String = "ai-permissions-v1") {
         }.toMap(), yolo = json.opt("yolo") == true,
             mode = if (json.has("mode") && !json.isNull("mode")) AiPermissionPreset.valueOf(json.getString("mode")) else null)
     }
+    /** Only a newly registered owner gets the default. Existing explicit policies survive. */
+    @Synchronized fun initialize(id: String) {
+        if (!read().has(id)) save(id, AiPermissionPresets.apply(AiPolicy(), AiPermissionPreset.Normal))
+    }
     @Synchronized fun save(id: String, policy: AiPolicy) {
         require(id.isNotEmpty() && id.length <= 100)
         val json = read()

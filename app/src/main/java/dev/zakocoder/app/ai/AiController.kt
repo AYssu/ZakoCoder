@@ -1257,7 +1257,6 @@ class AiController(private val context: Context, root: (String) -> File, private
         val current = mutable.value
         if (current.questions.none { it.id == questionId && it.answer != null && !it.cancelled }) return false
         val continuation = current.questionContinuation ?: return false
-        if (current.checkpointId == null) return false
         sessionGeneration++; epoch++; grants.clear(); toolGrants.clear(); screenTaskOwner = null
         mutable.update { it.copy(active = true, interrupted = false, phase = AiPhase.Requesting, error = "", retryNotice = "", failureKind = null, taskDiagnostic = "") }
         // Acquire the user-started foreground service before any persistence/network suspension.
@@ -1484,9 +1483,6 @@ class AiController(private val context: Context, root: (String) -> File, private
                     }
                 }
                 activityChanged()
-                val key = if (continuation != null) requireNotNull(mutable.value.checkpointId) else withContext(Dispatchers.IO) { checkpoints.begin(id, mutable.value.conversationId, mutable.value.turn) }
-                mutable.update { it.copy(checkpointId = key) }
-                if (continuation == null) append(context.getString(R.string.ai_checkpoint_created))
                 withContext(Dispatchers.IO) { val stream = marker.startWrite(); try { stream.write(JSONObject().put("project", id).put("time", System.currentTimeMillis()).toString().toByteArray()); marker.finishWrite(stream) } catch (error: Exception) { marker.failWrite(stream); throw error } }
                 runTask(id, text, references, images, continuation, explicitSkill)
                 append(context.getString(R.string.ai_finished), visible = false); mutable.update { it.copy(phase = AiPhase.Completed) }
@@ -1754,7 +1750,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                     if (mutable.value.planningMode) AiPlanning.INSTRUCTION else "Execution; ordinary permissions still apply.")
                 dynamicContext.update("commands", projectCommandContext?.invoke(id).orEmpty())
                 val changeContext = if (mutable.value.policy.permission(AiTool.ReadFile) == AiPermission.Allow) {
-                    try { withContext(Dispatchers.IO) { checkpoints.changeContext(id, requireNotNull(mutable.value.checkpointId)) } }
+                    try { taskChangeContext(id) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { "[Current task change evidence unavailable; do not infer no changes or reuse a previous sample.]" }
                 } else "[Automatic task change evidence disabled by current read permission; do not infer no changes.]"
@@ -2172,9 +2168,31 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
         }
     }
+    private suspend fun taskChangeContext(id: String): String {
+        val key = mutable.value.checkpointId
+            ?: return "[No workspace rollback baseline has been created in this task yet. This is not evidence that external processes or the user made no changes. Inspect current files before editing.]"
+        return withContext(Dispatchers.IO) { checkpoints.changeContext(id, key) }
+    }
+
+    /** Prepare rollback only when a mutating tool is proposed, before authorization or effects.
+     * A plain reply/read-only task never reads and fsyncs the whole workspace just to send.
+     */
+    private suspend fun ensureTaskCheckpoint(id: String) {
+        if (mutable.value.checkpointId != null) return
+        val owner = mutable.value
+        val key = withContext(Dispatchers.IO) { checkpoints.begin(id, owner.conversationId, owner.turn) }
+        mutable.update { it.copy(checkpointId = key) }
+        try { persist() }
+        catch (error: Throwable) {
+            mutable.update { if (it.checkpointId == key) it.copy(checkpointId = null) else it }
+            throw error
+        }
+        append(context.getString(R.string.ai_checkpoint_created))
+    }
+
     private suspend fun changeContextForChildren(id: String): String =
         if (mutable.value.policy.permission(AiTool.ReadFile) != AiPermission.Allow) "[Change evidence unavailable under current read permission.]"
-        else withContext(Dispatchers.IO) { checkpoints.changeContext(id, requireNotNull(mutable.value.checkpointId)) }
+        else taskChangeContext(id)
 
     private suspend fun measureContext(settings: AiConfig, messages: JSONArray, tools: JSONArray): Pair<AiTokenBudget, Int> =
         withContext(Dispatchers.Default) {
@@ -2493,6 +2511,8 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
             else -> Unit
         }
+        // The scan can suspend, so it precedes the authorization loop and its revocation checks.
+        if (tool.writes && mutable.value.policy.permission(tool) != AiPermission.Deny) ensureTaskCheckpoint(id)
         val risk = AiPermissionRisks.classify(tool, args)
         do {
             if (!authorized(event, if (tool == AiTool.WriteFile || tool == AiTool.EditFile) AiReview(path, baselines[path]?.text, editedContent ?: args.getString("content")) else null, forceConfirmation = preparingScreen, risk = risk)) {
