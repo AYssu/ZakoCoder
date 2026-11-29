@@ -5,9 +5,38 @@ import org.json.JSONObject
 
 /** Work on copies: changing protocols or preparing diagnostics must never mutate saved history. */
 internal object AiProtocolHistory {
+    const val OWNER_KEY = "zako_replay_owner"
+
+    /** Opaque provider state belongs to a service/model, independently of visible conversation text. */
+    fun owner(config: AiConfig): String {
+        val identity = JSONArray().put(config.protocol.name).put(AiConfigStore.endpoint(config.endpoint)).put(config.model).toString()
+        return java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    fun messages(source: JSONArray, config: AiConfig): JSONArray {
+        val target = owner(config)
+        val portable = JSONArray().apply {
+            repeat(source.length()) { index ->
+                val message = JSONObject(source.getJSONObject(index).toString())
+                val previous = message.remove(OWNER_KEY)
+                if (previous != null && previous != target) {
+                    message.remove(RESPONSES_OUTPUT_KEY)
+                    message.remove(PROVIDER_OUTPUT_KEY)
+                    message.remove(CHAT_REASONING_DETAILS_KEY)
+                    message.remove("reasoning_details")
+                    message.remove("reasoning_content")
+                }
+                put(message)
+            }
+        }
+        return messages(portable, config.protocol)
+    }
+
     fun messages(source: JSONArray, protocol: AiApiProtocol): JSONArray = JSONArray().apply {
         repeat(source.length()) { index ->
             val message = JSONObject(source.getJSONObject(index).toString())
+            message.remove(OWNER_KEY)
             message.remove("zako_memory_snapshot") // Local task ownership must never become a provider field.
             if (protocol != AiApiProtocol.Responses && message.remove(RESPONSES_OUTPUT_KEY) != null)
                 message.remove("reasoning_content")
