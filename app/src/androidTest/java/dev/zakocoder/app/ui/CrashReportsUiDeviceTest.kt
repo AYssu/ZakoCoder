@@ -69,7 +69,22 @@ class CrashReportsUiDeviceTest {
     private fun systemClick(node: android.view.accessibility.AccessibilityNodeInfo) {
         var target = node
         while (!target.isClickable && target.parent != null) target = target.parent
-        assertTrue(target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        if (!target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
+            // DocumentsUI list rows can handle touch through their ListView even when
+            // they expose no working accessibility click action on older Android.
+            val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+            check(!bounds.isEmpty)
+            val down = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action,
+                    bounds.exactCenterX(), bounds.exactCenterY(), 0).also { event ->
+                    try {
+                        event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+                    } finally { event.recycle() }
+                }
+            }
+        }
     }
     @Test(timeout = 60000) fun crashMetadataExportsThroughRealCreateDocumentPicker() {
         warmDeviceActivity()
@@ -87,11 +102,13 @@ class CrashReportsUiDeviceTest {
                 click(context.getString(R.string.crash_reports_export))
                 await("System create-document picker") { systemNodes().any { it.isEditable } }
                 systemNodes().firstOrNull { it.contentDescription?.toString() in setOf("Show roots", "显示根目录", "显示根") }?.let(::systemClick)
-                await("Downloads root") { systemNodes().any { it.text?.toString() in setOf("Downloads", "下载") } }
-                // The picker remembers Downloads; its non-clickable toolbar title may
-                // coexist with the clickable root entry. Only activate the latter.
-                systemNodes().firstOrNull { node -> node.text?.toString() in setOf("Downloads", "下载") &&
-                    generateSequence(node) { it.parent }.any { it.isClickable } }?.let(::systemClick)
+                fun downloadsRoot() = systemNodes().firstOrNull { node ->
+                    node.text?.toString() in setOf("Downloads", "下载") &&
+                        generateSequence(node) { it.parent }.any { it.viewIdResourceName?.endsWith("/roots_list") == true }
+                }
+                await("Downloads root list entry") { downloadsRoot() != null }
+                systemClick(requireNotNull(downloadsRoot()))
+                await("Root drawer closed") { systemNodes().none { it.isVisibleToUser && it.viewIdResourceName?.endsWith("/roots_list") == true } }
                 val field = systemNodes().first { it.isEditable }
                 assertTrue(field.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,
                     android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name) }))
@@ -135,7 +152,10 @@ class CrashReportsUiDeviceTest {
                     } finally { bitmap.recycle() }
                     click("java.lang.IllegalStateException")
                     await("Metadata detail visible") { shown("\"mainThread\"") }
-                    instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                    await("Detail window focused") { main {
+                        WindowInspector.getGlobalWindowViews().lastOrNull { it.isShown }?.hasWindowFocus() == true
+                    } }
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                     await("Detail closed") { !shown("\"mainThread\"") }
                     click(context.getString(R.string.crash_reports_clear))
                     await("Clear confirmation visible") { shown(context.getString(R.string.crash_reports_clear_confirm)) }

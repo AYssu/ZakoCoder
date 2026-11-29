@@ -65,14 +65,24 @@ class EditorUpdatePolishDeviceTest {
     private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }.orEmpty()
     private fun has(label: String) = nodes { all -> all.any { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() } }
     private fun click(label: String) {
-        await("action available: $label") { nodes { all -> all.any { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() } } }
-        nodes { all ->
-            var node: SemanticsNode? = all.last { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-            fun clickableChild(parent: SemanticsNode): SemanticsNode? = parent.children.firstOrNull { it.config.contains(SemanticsActions.OnClick) }
-                ?: parent.children.firstNotNullOfOrNull(::clickableChild)
-            if (node?.config?.contains(SemanticsActions.OnClick) == false) node = clickableChild(node!!) ?: node
-            while (node != null && !node.config.contains(SemanticsActions.OnClick)) node = node.parent
-            assertTrue(requireNotNull(node) { "No click action for $label" }.config[SemanticsActions.OnClick].action?.invoke() == true)
+        fun visible(node: SemanticsNode) = node.boundsInWindow.width > 0f && node.boundsInWindow.height > 0f
+        fun enabled(node: SemanticsNode) = visible(node) && generateSequence(node) { it.parent }.none {
+            it.config.getOrNull(SemanticsProperties.Disabled) != null
+        }
+        fun action(node: SemanticsNode): (() -> Boolean)? {
+            if (!enabled(node)) return null
+            return node.config.getOrNull(SemanticsActions.OnClick)?.action ?: node.children.firstNotNullOfOrNull(::action)
+        }
+        await("Enabled action available: $label") {
+            nodes { all ->
+                val click = all.asReversed().asSequence().filter { visible(it) &&
+                    (text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty())
+                }.firstNotNullOfOrNull { node -> action(node) ?: generateSequence(node.parent) { it.parent }
+                    .firstNotNullOfOrNull { parent -> if (enabled(parent)) parent.config.getOrNull(SemanticsActions.OnClick)?.action else null }
+                } ?: return@nodes false
+                assertTrue("Click accepted: $label", click())
+                true
+            }
         }
         instrumentation.waitForIdleSync()
     }
@@ -225,6 +235,12 @@ class EditorUpdatePolishDeviceTest {
                     await("line lowercased") { view.text.getLineString(1) == "beta" }
                     click(context.getString(R.string.editor_file_actions)); click(context.getString(R.string.editor_delete_line))
                     await("whole line deleted") { view.text.toString() == "alpha\nlast\n" }
+                    // The prior theme intentionally scrolls this strip to its far end.
+                    // Preserve that product state, but reveal Undo before asking a user action.
+                    nodes { all ->
+                        val shortcuts = all.single { it.config.getOrNull(SemanticsProperties.TestTag) == "editor-shortcuts" }
+                        assertTrue(shortcuts.config[SemanticsActions.ScrollBy].action?.invoke(-10000f, 0f) == true)
+                    }
                     click(context.getString(R.string.editor_undo))
                     await("deletion undoable") { view.text.toString() == "alpha\nbeta\nlast\n" }
                     await("periodic autosave writes changed content") { source.readText() == "alpha\nbeta\nlast\n" && !controller.state.value.saving }

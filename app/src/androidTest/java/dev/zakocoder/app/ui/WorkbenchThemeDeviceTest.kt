@@ -69,7 +69,10 @@ class WorkbenchThemeDeviceTest {
     }
     private fun assertColor(label: String, expected: Int) {
         ui.reveal(label)
-        ui.await("Text laid out: $label") { textColors(label).isNotEmpty() }
+        ui.await("Themed text settled: $label") {
+            val colors = textColors(label)
+            colors.isNotEmpty() && colors.all { it == expected }
+        }
         textColors(label).forEach { actual -> assertEquals("Color for $label", expected, actual) }
     }
     private fun assertColor(id: Int, expected: Int) = assertColor(context.getString(id), expected)
@@ -185,6 +188,12 @@ class WorkbenchThemeDeviceTest {
                         }
                         fun capture(page: String) = ui.capture("dark-mode/${if (dark) "night" else "day"}-$page")
                         render("skills")
+                        // Entering the page starts another asynchronous refresh. The title
+                        // exists during its deliberately disabled loading state as well.
+                        ui.await("Skill page refresh complete") {
+                            val state = workbench.ai.globalSkills.value
+                            state.skillsInitialized && !state.skillsLoading && !state.active && !workbench.ai.state.value.restoring
+                        }
                         assertColor(R.string.ai_skills, foreground.toArgb())
                         val skills = workbench.ai.globalSkills.value
                         assertColor(context.getString(R.string.ai_skills_selected, skills.enabledSkills.size, AiSkills.MAX_ENABLED), foreground.toArgb())
