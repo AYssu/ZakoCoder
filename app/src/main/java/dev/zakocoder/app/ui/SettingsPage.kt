@@ -6,6 +6,7 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import android.Manifest
 import android.os.Build
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -120,6 +121,8 @@ private fun SettingsDivider() { HorizontalDivider(Modifier.padding(start = 60.dp
 @Composable
 internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels: () -> Unit, onExtensions: () -> Unit = {}, onUpdates: () -> Unit = {}, onProxy: () -> Unit = {}, onSetup: () -> Unit = {}, onMemory: () -> Unit = {}, onBrowser: () -> Unit = {}) {
     val context = LocalContext.current
+    val floating by workbench.floating.state.collectAsStateWithLifecycle()
+    val overlayPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { workbench.setFloatingConversation(true) }
     val installedVersion = installedAppVersion()
     val ai by workbench.ai.state.collectAsStateWithLifecycle()
     val models by workbench.ai.models.state.collectAsStateWithLifecycle()
@@ -241,6 +244,15 @@ internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels:
                 onClick = { appPermissionsOpen = true })
             SettingsDivider()
             SettingsRow(stringResource(R.string.running_notifications), stringResource(notificationStatus.label()), glyph = Glyph.Bell, onClick = { editing = "notifications" })
+            SettingsDivider()
+            SettingsRow(stringResource(R.string.floating_title), stringResource(if (floating.failed) R.string.floating_failed else if (floating.enabled) R.string.floating_enabled else R.string.floating_disabled),
+                glyph = Glyph.Ai, onClick = {
+                    if (floating.enabled) workbench.setFloatingConversation(false)
+                    else if (workbench.floating.allowed()) workbench.setFloatingConversation(true)
+                    else try {
+                        overlayPermission.launch(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()))
+                    } catch (_: android.content.ActivityNotFoundException) { workbench.setFloatingConversation(true) }
+                })
             SettingsDivider()
             SettingsRow(stringResource(R.string.crash_reports_title), stringResource(R.string.crash_reports_hint), glyph = Glyph.Info,
                 onClick = { crashesOpen = true })

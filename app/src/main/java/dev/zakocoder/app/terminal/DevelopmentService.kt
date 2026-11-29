@@ -96,6 +96,10 @@ class DevelopmentService : Service() {
         (application as ZakoApplication).workbench.serviceDestroyed(this)
         super.onDestroy()
     }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        (application as ZakoApplication).workbench.floating.relayout()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object { const val ACTION_STOP = "STOP"; const val NOTIFICATION_ID = 7 }
