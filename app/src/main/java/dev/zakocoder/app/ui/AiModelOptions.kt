@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.zakocoder.app.R
 import dev.zakocoder.app.ai.*
@@ -119,7 +118,7 @@ internal fun ModelOptions(draft: ModelOptionsDraft, profile: AiProfile?, editabl
         if (draft.replaceHeaders) WorkbenchTextField(draft.headersText, { draft.headersText = it.take(26000); changed() }, Modifier.fillMaxWidth(),
             label = stringResource(R.string.ai_options_headers_lines), minLines = 3, maxLines = 7, enabled = editable,
             isError = headersInvalid,
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
             supportingText = { Text(stringResource(if (headersInvalid) R.string.ai_reading_headers_invalid else R.string.ai_options_headers_empty)) })
         if (!draft.valid()) Text(stringResource(R.string.ai_options_invalid), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }

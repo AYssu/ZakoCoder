@@ -10,7 +10,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.zakocoder.app.R
 import dev.zakocoder.app.git.GitCredentialStore
@@ -59,7 +58,7 @@ internal fun GitCredentialsSheet(projectId: String, remoteUrl: String, store: Gi
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
             WorkbenchTextField(token, { if (it.length <= 8192) token = it }, enabled = !busy,
                 label = stringResource(if (saved) R.string.git_credentials_replace_token else R.string.git_credentials_token), singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
             if (failed) Text(stringResource(R.string.git_credentials_error), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall)

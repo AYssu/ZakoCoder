@@ -26,9 +26,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -238,9 +236,7 @@ internal fun McpServerEditor(controller: McpController, initial: McpServer?, edi
     var url by remember { mutableStateOf(initial?.url.orEmpty()) }
     val credentialFields = remember { McpBearerCredentials.split(initial?.headers.orEmpty()) }
     var bearerToken by remember { mutableStateOf(credentialFields.token) }
-    var revealToken by remember { mutableStateOf(false) }
     var headers by remember { mutableStateOf(JSONObject(credentialFields.otherHeaders).toString()) }
-    var reveal by remember { mutableStateOf(false) }
     var invalid by remember { mutableStateOf(false) }
     var credentialsCleared by remember { mutableStateOf(false) }
     val enabled = editable && !state.busy && !state.loading
@@ -262,7 +258,7 @@ internal fun McpServerEditor(controller: McpController, initial: McpServer?, edi
                     WorkbenchTextField(url, { value ->
                         if (value.length <= 2048) {
                             if (remoteOrigin(value) != remoteOrigin(url) && (headers != "{}" || bearerToken.isNotEmpty())) {
-                                headers = "{}"; bearerToken = ""; revealToken = false; credentialsCleared = true
+                                headers = "{}"; bearerToken = ""; credentialsCleared = true
                             }
                             url = value
                             invalid = false
@@ -272,27 +268,20 @@ internal fun McpServerEditor(controller: McpController, initial: McpServer?, edi
                     WorkbenchTextField(bearerToken, { if (it.length <= 8192) { bearerToken = it; invalid = false } },
                         label = stringResource(R.string.mcp_bearer_token),
                         supportingText = { Text(stringResource(R.string.mcp_bearer_hint)) },
-                        trailingIcon = { WorkbenchTextButton(onClick = { revealToken = !revealToken }, enabled = enabled) {
-                            Text(stringResource(if (revealToken) R.string.mcp_bearer_hide else R.string.mcp_bearer_show), style = MaterialTheme.typography.labelSmall)
-                        } },
                         singleLine = true, enabled = enabled,
-                        visualTransformation = if (revealToken) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth())
                 }
                 WorkbenchCard(cornerRadius = 12.dp, color = MaterialTheme.colorScheme.surface) {
                     Column(Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().clickable { advanced = !advanced; reveal = false }.heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().clickable { advanced = !advanced }.heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.mcp_design_advanced), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                             WorkbenchIcon(Glyph.ChevronDown, Modifier.size(18.dp).rotate(if (advanced) 180f else 0f))
                         }
                         if (advanced) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(stringResource(R.string.mcp_design_advanced_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            McpSecretField(headers, { if (it.length <= 131072) { headers = it; invalid = false } }, R.string.mcp_other_headers, enabled, reveal)
-                            CheckboxPreference(title = stringResource(R.string.mcp_reveal),
-                                checked = reveal, onCheckedChange = { reveal = it }, enabled = enabled,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp))
+                            McpSecretField(headers, { if (it.length <= 131072) { headers = it; invalid = false } }, R.string.mcp_other_headers, enabled)
                         }
                     }
                 }
@@ -323,7 +312,6 @@ internal fun McpImportDialog(controller: McpController, editable: Boolean, close
     val scope = rememberCoroutineScope()
     var source by remember { mutableStateOf("") }
     var singleName by remember { mutableStateOf("") }
-    var reveal by remember { mutableStateOf(false) }
     AiFullScreen(stringResource(R.string.mcp_import), close) {
         Column(Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -333,11 +321,7 @@ internal fun McpImportDialog(controller: McpController, editable: Boolean, close
                     label = stringResource(R.string.mcp_import_single_name),
                     supportingText = { Text(stringResource(R.string.mcp_import_single_name_hint)) },
                     singleLine = true, enabled = editable && !state.busy, modifier = Modifier.fillMaxWidth())
-                WorkbenchTextField(source, { if (it.length <= 524288) source = it }, label = stringResource(R.string.mcp_json), minLines = 6, maxLines = 14, enabled = editable && !state.busy, visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
-                CheckboxPreference(title = stringResource(R.string.mcp_reveal),
-                    checked = reveal, onCheckedChange = { reveal = it }, enabled = editable && !state.busy && !state.loading,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp))
+                WorkbenchTextField(source, { if (it.length <= 524288) source = it }, label = stringResource(R.string.mcp_json), minLines = 6, maxLines = 14, enabled = editable && !state.busy, visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
             }
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 McpFormError(state.error)
@@ -348,11 +332,11 @@ internal fun McpImportDialog(controller: McpController, editable: Boolean, close
 }
 
 @Composable
-private fun McpSecretField(value: String, change: (String) -> Unit, label: Int, enabled: Boolean, reveal: Boolean) {
+private fun McpSecretField(value: String, change: (String) -> Unit, label: Int, enabled: Boolean) {
     val fieldLabel = stringResource(label)
     WorkbenchTextField(value, change, label = fieldLabel, enabled = enabled, minLines = 2, maxLines = 5,
-        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth().semantics { contentDescription = fieldLabel })
+        visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth().semantics { contentDescription = fieldLabel })
 }
 
 @Composable

@@ -73,7 +73,7 @@ class GitCredentialsUiDeviceTest {
                 setField(R.string.git_credentials_username, "fixture-user")
                 setField(R.string.git_credentials_token, "fixture-clone-token-placeholder")
                 hideKeyboard(scenario)
-                assertPasswordField(R.string.git_credentials_token)
+                assertPlainTextField(R.string.git_credentials_token)
                 capture(dark, "clone-private")
                 focusField(R.string.git_credentials_token)
                 awaitKeyboard(scenario)
@@ -89,7 +89,7 @@ class GitCredentialsUiDeviceTest {
                 capture(dark, "credential-saved")
                 scrollTo(R.string.git_credentials_replace_token)
                 setField(R.string.git_credentials_replace_token, "fixture-replacement-token-placeholder")
-                assertPasswordField(R.string.git_credentials_replace_token)
+                assertPlainTextField(R.string.git_credentials_replace_token)
                 focusField(R.string.git_credentials_replace_token)
                 awaitKeyboard(scenario)
                 scrollButtonAboveKeyboard(scenario, R.string.git_credentials_save)
@@ -121,12 +121,13 @@ class GitCredentialsUiDeviceTest {
         return result.get()
     }
     private fun label(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }.orEmpty()
+    private fun matches(node: SemanticsNode, text: String) = label(node) == text || text in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
     private fun visible(resource: Int) = nodes { all ->
         val text = context.getString(resource)
         all.any { candidate ->
             var actionable: SemanticsNode? = candidate
             if (resource == R.string.git_clone) while (actionable != null && actionable.config.getOrNull(SemanticsActions.OnClick) == null) actionable = actionable.parent
-            label(candidate) == text && candidate.boundsInWindow.width > 0 && candidate.boundsInWindow.height >= candidate.size.height * .9f &&
+            matches(candidate, text) && candidate.boundsInWindow.width > 0 && candidate.boundsInWindow.height >= candidate.size.height * .9f &&
                 (resource != R.string.git_clone || actionable?.config?.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Button)
         }
     }
@@ -136,7 +137,7 @@ class GitCredentialsUiDeviceTest {
     }
     private fun field(all: List<SemanticsNode>, resource: Int): SemanticsNode {
         val text = context.getString(resource)
-        var node = all.last { label(it) == text } as SemanticsNode?
+        var node = all.last { matches(it, text) } as SemanticsNode?
         while (node != null && node.config.getOrNull(SemanticsActions.SetText) == null) node = node.parent
         return requireNotNull(node) { "Editable field not found: $resource" }
     }
@@ -148,8 +149,8 @@ class GitCredentialsUiDeviceTest {
         nodes { all -> assertTrue(field(all, resource).config[SemanticsActions.OnClick].action?.invoke() == true) }
         settle()
     }
-    private fun assertPasswordField(resource: Int) {
-        nodes { all -> assertTrue(field(all, resource).config.contains(SemanticsProperties.Password)) }
+    private fun assertPlainTextField(resource: Int) {
+        nodes { all -> assertFalse(field(all, resource).config.contains(SemanticsProperties.Password)) }
     }
     private fun click(resource: Int, requireButton: Boolean = false) {
         nodes { all ->

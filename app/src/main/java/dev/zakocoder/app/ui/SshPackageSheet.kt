@@ -12,8 +12,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.zakocoder.app.R
 
@@ -77,12 +75,10 @@ internal fun SshPackagePanel(model: SshPackageUiModel, onSave: (SshConnectionDra
     var secret by remember(model.host, model.port, model.user, model.auth, model.hasSecret, model.configRevision) { mutableStateOf("") }
     var passphrase by remember(model.host, model.port, model.user, model.auth, model.hasSecret, model.configRevision) { mutableStateOf("") }
     var tmux by remember(model.tmuxEnabled) { mutableStateOf(model.tmuxEnabled) }
-    var visible by remember(model.configRevision) { mutableStateOf(false) }
     var invalid by remember(model.configRevision) { mutableStateOf(false) }
     val dirty = host.trim() != model.host || port.toIntOrNull() != model.port || user.trim() != model.user ||
         workingDirectory.trim() != model.workingDirectory || auth != model.auth || secret.isNotEmpty() || passphrase.isNotEmpty() || tmux != model.tmuxEnabled
     val credentialLabel = stringResource(if (auth == SshAuthUi.Password) R.string.ssh_package_password else R.string.ssh_package_private_key)
-    val revealLabel = stringResource(if (visible) R.string.ssh_package_hide_secret else R.string.ssh_package_show_secret)
     SshSection(stringResource(R.string.ssh_package_connection)) {
         WorkbenchTextField(value = host, onValueChange = { host = it; invalid = false },
             label = stringResource(R.string.ssh_package_host), singleLine = true, enabled = !model.busy,
@@ -105,7 +101,7 @@ internal fun SshPackagePanel(model: SshPackageUiModel, onSave: (SshConnectionDra
                 RadioButtonPreference(
                     title = stringResource(if (option == SshAuthUi.Password) R.string.ssh_package_password_auth else R.string.ssh_package_key_auth),
                     selected = auth == option, enabled = !model.busy,
-                    onClick = { auth = option; secret = ""; passphrase = ""; visible = false },
+                    onClick = { auth = option; secret = ""; passphrase = "" },
                     insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 )
@@ -114,15 +110,13 @@ internal fun SshPackagePanel(model: SshPackageUiModel, onSave: (SshConnectionDra
         WorkbenchTextField(value = secret, onValueChange = { secret = it }, label = credentialLabel,
             enabled = !model.busy, singleLine = auth == SshAuthUi.Password,
             minLines = if (auth == SshAuthUi.PrivateKey) 3 else 1, maxLines = if (auth == SshAuthUi.PrivateKey) 5 else 1,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+            visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
             modifier = Modifier.fillMaxWidth())
-        WorkbenchTextButton(onClick = { visible = !visible }, enabled = !model.busy,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text(revealLabel) }
         if (auth == SshAuthUi.PrivateKey) WorkbenchTextField(value = passphrase, onValueChange = { passphrase = it },
             label = stringResource(R.string.ssh_package_passphrase), singleLine = true, enabled = !model.busy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+            visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None, modifier = Modifier.fillMaxWidth())
         Text(stringResource(if (model.hasSecret && auth == model.auth) R.string.ssh_package_secret_saved else R.string.ssh_package_secret_hint),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

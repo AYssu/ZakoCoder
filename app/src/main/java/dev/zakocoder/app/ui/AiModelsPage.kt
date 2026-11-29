@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -195,7 +194,7 @@ internal fun AiModelEditor(ai: AiController, original: AiProfile?, contentPaddin
                     (original.hasKey || original.headerNames.isNotEmpty())) Text(stringResource(R.string.ai_provider_origin_hint),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 WorkbenchTextField(key, { key = it; clearKey = false; changed() }, label = stringResource(if (original?.hasKey == true) R.string.ai_key_replace else R.string.ai_key),
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false),
                     singleLine = true, enabled = editable, textStyle = LocalTextStyle.current.copy(fontSize = 13.sp), modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text(stringResource(if (clearKey) R.string.ai_models_key_cleared else if (original?.hasKey == true && key.isEmpty()) R.string.ai_models_key_retained else R.string.ai_models_key_private), fontSize = 11.sp) })
                 if (original?.hasKey == true) Row(verticalAlignment = Alignment.CenterVertically) { WorkbenchCheckbox(clearKey, { clearKey = it; key = ""; changed() }, enabled = editable); Text(stringResource(R.string.ai_clear_key), fontSize = 12.sp) }

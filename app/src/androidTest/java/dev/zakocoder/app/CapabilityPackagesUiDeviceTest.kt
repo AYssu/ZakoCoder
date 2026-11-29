@@ -257,6 +257,8 @@ class CapabilityPackagesUiDeviceTest {
                     {}, {}, {}, {}, {})
             }
             edit(context.getString(R.string.ssh_package_password), "fixture-only-not-a-real-password")
+            nodes { all -> assertFalse(all.any { it.config.contains(SemanticsProperties.Password) }) }
+            capture(dark, "ssh-readable-draft")
             reveal(context.getString(R.string.ssh_package_save)); click(context.getString(R.string.ssh_package_save))
             await("Credential save callback") { saved.get() != null }
             assertEquals("fixture-only-not-a-real-password", saved.get().secret)

@@ -70,7 +70,8 @@ class AiProtocolUiDeviceTest {
         }
         return result.get()
     }
-    private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }.orEmpty()
+    private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
+        ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("\n").orEmpty()
     private fun description(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
     private fun await(message: String, predicate: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 15000
@@ -192,7 +193,7 @@ class AiProtocolUiDeviceTest {
                 click(context.getString(R.string.ai_provider_openai_responses))
                 await("preset applies address and protocol") { field(R.string.ai_endpoint) == "https://api.openai.com/v1" && nodes { all -> all.any { text(it).contains("https://api.openai.com/v1/responses") } } }
                 assertEquals(model, field(R.string.ai_model))
-                nodes { all -> assertTrue(all.any { it.config.contains(SemanticsProperties.Password) &&
+                nodes { all -> assertTrue(all.any { text(it) == context.getString(R.string.ai_key) && !it.config.contains(SemanticsProperties.Password) &&
                     it.config.getOrNull(SemanticsProperties.EditableText)?.text == "" }) }
                 assertEquals(0, fixture.server.requestCount)
                 capture(dark, "preset-selected")
