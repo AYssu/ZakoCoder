@@ -639,7 +639,16 @@ class WorkspaceHeaderReturnDeviceTest {
                 try {
                     repeat(2) { attempt ->
                         stage = "files-$attempt"
-                        click(R.string.workspace_flow_open)
+                        // “View conversation” now opens the assistant as its label promises.
+                        // File navigation remains in the workspace management menu.
+                        nodes { all ->
+                            val title = all.last { visible(it) && label(it) == "workspace-header-fixture" }
+                            val action = generateSequence(title) { it.parent }.firstNotNullOf {
+                                it.config.getOrNull(SemanticsActions.OnLongClick)?.action
+                            }
+                            assertTrue(action())
+                        }
+                        clickText(base.getString(R.string.browse_project, "workspace-header-fixture"))
                         await("Workspace files ready") { shown(R.string.back_to_library) && shown(R.string.project_root) }
                         settle()
                         val restingLeft = left(R.string.back_to_library)

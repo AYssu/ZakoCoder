@@ -57,6 +57,53 @@ class CrashReportsUiDeviceTest {
         while (!condition()) { check(SystemClock.uptimeMillis() < end) { label }; Thread.sleep(40) }
         instrumentation.waitForIdleSync()
     }
+    private fun systemNodes(): List<android.view.accessibility.AccessibilityNodeInfo> {
+        val all = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+        fun collect(node: android.view.accessibility.AccessibilityNodeInfo) {
+            all += node
+            repeat(node.childCount) { node.getChild(it)?.let(::collect) }
+        }
+        instrumentation.uiAutomation.rootInActiveWindow?.let(::collect)
+        return all
+    }
+    private fun systemClick(node: android.view.accessibility.AccessibilityNodeInfo) {
+        var target = node
+        while (!target.isClickable && target.parent != null) target = target.parent
+        assertTrue(target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+    }
+    @Test(timeout = 60000) fun crashMetadataExportsThroughRealCreateDocumentPicker() {
+        warmDeviceActivity()
+        val own = File(context.cacheDir, "crash-export-${UUID.randomUUID()}")
+        val store = CrashReports(own)
+        val name = "zakocoder-crash-fixture-${UUID.randomUUID()}.json"
+        val output = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), name)
+        try {
+            store.record(IllegalStateException("private fixture message excluded"), true)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity -> activity.setContent {
+                    WorkbenchMiuixTheme(false) { Surface(Modifier.fillMaxSize().safeDrawingPadding()) { CrashReportsPage({}, store) } }
+                } }
+                await("Export available") { shown("java.lang.IllegalStateException") }
+                click(context.getString(R.string.crash_reports_export))
+                await("System create-document picker") { systemNodes().any { it.isEditable } }
+                systemNodes().firstOrNull { it.contentDescription?.toString() in setOf("Show roots", "显示根目录", "显示根") }?.let(::systemClick)
+                await("Downloads root") { systemNodes().any { it.text?.toString() in setOf("Downloads", "下载") } }
+                // The picker remembers Downloads; its non-clickable toolbar title may
+                // coexist with the clickable root entry. Only activate the latter.
+                systemNodes().firstOrNull { node -> node.text?.toString() in setOf("Downloads", "下载") &&
+                    generateSequence(node) { it.parent }.any { it.isClickable } }?.let(::systemClick)
+                val field = systemNodes().first { it.isEditable }
+                assertTrue(field.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,
+                    android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name) }))
+                val save = systemNodes().first { it.text?.toString()?.uppercase() in setOf("SAVE", "保存") && it.isEnabled }
+                systemClick(save)
+                await("Exported own fixture") { output.isFile && output.length() > 0 }
+                assertEquals(store.snapshot(), output.readText())
+                assertFalse(output.readText().contains("private fixture message excluded"))
+                assertFalse(shown(context.getString(R.string.crash_reports_failed)))
+            }
+        } finally { output.delete(); own.deleteRecursively() }
+    }
     @Test(timeout = 90000) fun dayAndNightViewDetailAndClear() {
         warmDeviceActivity()
         val own = File(context.cacheDir, "crash-ui-${UUID.randomUUID()}")

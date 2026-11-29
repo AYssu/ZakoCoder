@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.*
@@ -112,7 +113,8 @@ class ConversationDrawerDeleteUiDeviceTest {
                         CompositionLocalProvider(LocalWorkbenchDark provides night) {
                             WorkbenchMiuixTheme(night) {
                                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                                    key(night) { ConversationDrawer(workbench, workbench.state.value, true, false, false, {}, { _, _ -> }) }
+                                    val app by workbench.state.collectAsStateWithLifecycle()
+                                    key(night) { ConversationDrawer(workbench, app, true, false, false, {}, { _, _ -> }) }
                                 }
                             }
                         }

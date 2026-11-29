@@ -267,8 +267,8 @@ class TerminalLayoutDeviceTest {
                         throw failure
                     }
                 }
-                // Use a real raw PTY reader so repeated arrows can be checked as bytes as well as callbacks.
-                main { current.session.write("stty raw -echo; printf 'RAW_READY\\r\\n'; while true; do dd bs=1 count=3 2>/dev/null | od -An -tx1; done\n") }
+                // Use a byte-preserving raw PTY reader; inherited IUCLC would turn ESC [ D into ESC [ d.
+                main { current.session.write("stty raw -echo -iuclc; printf 'RAW_READY\\r\\n'; while true; do dd bs=1 count=3 2>/dev/null | od -An -tx1; done\n") }
                 await("raw reader ready") { main { current.session.emulator.screen.transcriptText.lineSequence().any { it.trim() == "RAW_READY" } } }
                 for ((label, code, hex) in listOf(Triple(R.string.left_key, KeyEvent.KEYCODE_DPAD_LEFT, "1b 5b 44"),
                     Triple(R.string.right_key, KeyEvent.KEYCODE_DPAD_RIGHT, "1b 5b 43"))) {
@@ -276,7 +276,7 @@ class TerminalLayoutDeviceTest {
                     val started = SystemClock.uptimeMillis()
                     fun touch(action: Int, x: Float = rect.center.x, y: Float = rect.center.y) {
                         val event = android.view.MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, x, y, 0)
-                        try { instrumentation.uiAutomation.injectInputEvent(event, true) } finally { event.recycle() }
+                        try { event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; instrumentation.uiAutomation.injectInputEvent(event, true) } finally { event.recycle() }
                     }
                     val before = main { counts[code] ?: 0 }
                     touch(android.view.MotionEvent.ACTION_DOWN)
@@ -484,7 +484,7 @@ class TerminalLayoutDeviceTest {
                     fun touch(action: Int, x: Float) {
                         val event = android.view.MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x, rect.center.y, 0)
                         event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                        try { instrumentation.uiAutomation.injectInputEvent(event, true) } finally { event.recycle() }
+                        try { event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; instrumentation.uiAutomation.injectInputEvent(event, true) } finally { event.recycle() }
                     }
                     touch(android.view.MotionEvent.ACTION_DOWN, rect.left + rect.width / 12)
                     repeat(10) { step ->

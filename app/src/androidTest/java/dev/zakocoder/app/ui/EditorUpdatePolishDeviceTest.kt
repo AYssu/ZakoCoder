@@ -68,8 +68,11 @@ class EditorUpdatePolishDeviceTest {
         await("action available: $label") { nodes { all -> all.any { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() } } }
         nodes { all ->
             var node: SemanticsNode? = all.last { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            fun clickableChild(parent: SemanticsNode): SemanticsNode? = parent.children.firstOrNull { it.config.contains(SemanticsActions.OnClick) }
+                ?: parent.children.firstNotNullOfOrNull(::clickableChild)
+            if (node?.config?.contains(SemanticsActions.OnClick) == false) node = clickableChild(node!!) ?: node
             while (node != null && !node.config.contains(SemanticsActions.OnClick)) node = node.parent
-            assertTrue(requireNotNull(node).config[SemanticsActions.OnClick].action?.invoke() == true)
+            assertTrue(requireNotNull(node) { "No click action for $label" }.config[SemanticsActions.OnClick].action?.invoke() == true)
         }
         instrumentation.waitForIdleSync()
     }
@@ -199,12 +202,13 @@ class EditorUpdatePolishDeviceTest {
                 for (dark in listOf(false, true)) {
                     instrumentation.runOnMainSync { controller.open(id, "main.py") }
                     await("main source loaded") { controller.state.value.path == "main.py" && !controller.state.value.loading }
+                    val previousEditor = editor(scenario)
                     scenario.onActivity { it.setContent { Theme(dark) {
                         val documentState by controller.state.collectAsState()
                         Text("EDITOR_FILES_PARENT")
                         if (documentState.projectId != null) CodeEditorPage(controller, fullScreen = true, onConversation = { conversations++ })
                     } } }
-                    await("native buffer mounted") { editor(scenario)?.text === controller.state.value.document?.content }
+                    await("native buffer mounted") { editor(scenario)?.let { it !== previousEditor && it.text === controller.state.value.document?.content } == true }
                     val view = requireNotNull(editor(scenario))
                     assertFalse("manual save is no longer a permanent button", has(context.getString(R.string.editor_save)))
                     instrumentation.runOnMainSync { view.setSelection(1, 1) }
@@ -248,7 +252,7 @@ class EditorUpdatePolishDeviceTest {
                         try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
                     }
                     touch(android.view.MotionEvent.ACTION_DOWN, 0f, 0)
-                    for (step in 1..10) touch(android.view.MotionEvent.ACTION_MOVE, -step * 14f, step * 20L)
+                    for (step in 1..10) { Thread.sleep(20); touch(android.view.MotionEvent.ACTION_MOVE, -step * 14f, step * 20L) }
                     touch(android.view.MotionEvent.ACTION_UP, -140f, 220)
                     await("swipe opens workspace file panel") { has(context.getString(R.string.editor_workspace_files)) && has("helper.py") }
                     capture("editor-files-panel-${if (dark) "night" else "day"}")

@@ -88,11 +88,11 @@ class ComposerPasteDismissDeviceTest {
     private fun press(point: androidx.compose.ui.geometry.Offset, long: Boolean = false) {
         val start = SystemClock.uptimeMillis()
         MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, point.x, point.y, 0).also {
-            try { instrumentation.sendPointerSync(it) } finally { it.recycle() }
+            try { it.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; instrumentation.sendPointerSync(it) } finally { it.recycle() }
         }
         if (long) Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
         MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, point.x, point.y, 0).also {
-            try { instrumentation.sendPointerSync(it) } finally { it.recycle() }
+            try { it.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; instrumentation.sendPointerSync(it) } finally { it.recycle() }
         }
         instrumentation.waitForIdleSync()
     }

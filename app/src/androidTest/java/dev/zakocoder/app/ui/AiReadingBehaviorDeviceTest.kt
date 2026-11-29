@@ -175,7 +175,7 @@ class AiReadingBehaviorDeviceTest {
     }
 
     @Test(timeout = 120000) fun longCodeCopyExpansionAndFullSourceRetainOriginalAcrossStreamUpdates() {
-        val original = (1..240).joinToString("\n") { "val received$it = \"line-$it 😀\"" } + "\n"
+        val original = (1..90).joinToString("\n") { "val received$it = \"line-$it 😀 ${"payload".repeat(5)}\"" } + "\n"
         var code by mutableStateOf(original)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { Theme {
@@ -195,8 +195,8 @@ class AiReadingBehaviorDeviceTest {
             await("expanded preview remains bounded and offers complete source") { has(context.getString(R.string.ai_reading_code_full)) }
             val expanded = nodes { all -> text(all.first { text(it).startsWith("val received1") }) }
             assertTrue(expanded.length <= AiCodePreview.EXPANDED_CHARS)
-            instrumentation.runOnMainSync { code += "val received241 = \"next\"\n" }
-            await("new line count received without resetting expansion") { has(context.getString(R.string.ai_reading_code_lines, 241)) }
+            instrumentation.runOnMainSync { code += "val received91 = \"next\"\n" }
+            await("new line count received without resetting expansion") { has(context.getString(R.string.ai_reading_code_lines, 91)) }
             assertTrue(has(context.getString(R.string.ai_reading_code_collapse)))
             assertEquals(expanded, nodes { all -> text(all.first { text(it).startsWith("val received1") }) })
             click(R.string.ai_reading_code_full)
@@ -204,7 +204,7 @@ class AiReadingBehaviorDeviceTest {
             val pageLabel = context.getString(R.string.ai_full_text_body)
             val snapshotPage = nodes { all -> text(all.last { pageLabel in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }) }
             assertTrue(snapshotPage.startsWith("val received1"))
-            instrumentation.runOnMainSync { code += "val received242 = \"later\"\n" }
+            instrumentation.runOnMainSync { code += "val received92 = \"later\"\n" }
             Thread.sleep(200)
             assertEquals("Open source review is a stable snapshot", snapshotPage,
                 nodes { all -> text(all.last { pageLabel in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }) })
