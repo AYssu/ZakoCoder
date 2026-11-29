@@ -108,8 +108,11 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     private fun projectTasksActive() = projectTasks.state.value.busy
     private suspend fun executeProjectCommand(id: String, script: String, timeout: Long, output: (String) -> Unit): CommandResult {
         check(!mutable.value.busy && mutable.value.installed)
-        mutable.update { it.copy(busy = true, showProgress = false) }; service()
-        return try { runtime.execute(script, id, mutable.value.settings, timeoutMillis = timeout, output = output) }
+        mutable.update { it.copy(busy = true, showProgress = false) }
+        return try {
+            service()
+            runtime.execute(script, id, mutable.value.settings, timeoutMillis = timeout, output = output)
+        }
         finally { mutable.update { it.copy(busy = false) }; releaseService() }
     }
     val mcp = dev.zakocoder.app.mcp.McpController(context, scope,
