@@ -14,6 +14,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,8 +59,14 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                     Modifier.padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 val entries = remember(chat.timeline) { chat.timeline.filter { it.role == AiRole.User || it.role == AiRole.Assistant }.takeLast(80) }
                 val scroll = rememberLazyListState()
+                var followTail by remember { mutableStateOf(true) }
+                LaunchedEffect(scroll) {
+                    snapshotFlow { scroll.isScrollInProgress to scroll.canScrollForward }.collect { (moving, more) ->
+                        if (moving) followTail = !more
+                    }
+                }
                 LaunchedEffect(entries.lastOrNull()?.id, entries.lastOrNull()?.text?.length) {
-                    if (!scroll.isScrollInProgress && !scroll.canScrollForward && entries.isNotEmpty()) scroll.scrollToItem(entries.lastIndex)
+                    if (followTail && !scroll.isScrollInProgress && entries.isNotEmpty()) scroll.scrollToItem(entries.lastIndex)
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(entries, key = { it.id }) { entry ->
@@ -85,6 +93,8 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                 drafts.SaveableStateProvider(owner) {
                     var input by rememberSaveable { mutableStateOf("") }
                     var failed by remember { mutableStateOf(false) }
+                    val focus = LocalFocusManager.current
+                    val keyboard = LocalSoftwareKeyboardController.current
                     val attachments = chat.pendingImages.isNotEmpty() || chat.references.isNotEmpty()
                     if (attachments) Text(stringResource(R.string.floating_attachment_hint), style = MaterialTheme.typography.labelSmall)
                     OutlinedTextField(input, { if (it.length <= 16000) { input = it; failed = false } else failed = true },
@@ -97,7 +107,10 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                             Text(stringResource(R.string.ai_stop))
                         } else WorkbenchTextButton(enabled = input.isNotBlank() && chat.configured && !app.busy && !attachments && !chat.imagesLoading && !chat.historyError &&
                             !chat.permissionsLoading && !chat.permissionsSaving && !chat.restoring, onClick = {
-                            if (workbench.sendFloatingConversation(chat.projectId, chat.conversationId, input)) { input = ""; failed = false } else failed = true
+                            if (workbench.sendFloatingConversation(chat.projectId, chat.conversationId, input)) {
+                                input = ""; failed = false; followTail = true
+                                focus.clearFocus(); keyboard?.hide()
+                            } else failed = true
                         }) { Text(stringResource(R.string.ai_send)) }
                     }
                 }

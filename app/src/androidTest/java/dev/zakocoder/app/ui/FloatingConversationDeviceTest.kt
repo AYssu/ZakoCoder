@@ -159,6 +159,12 @@ class FloatingConversationDeviceTest {
                         assertEquals("", wb.ai.state.value.error)
                         val request = f.server.takeRequest(5, TimeUnit.SECONDS) ?: error("Missing overlay request")
                         assertTrue(request.body.readUtf8().contains(prompt))
+                        ui.await("Reply is visibly inside the overlay after send") {
+                            nodes { all ->
+                                val message = all.lastOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Generated overlay answer" } == true }
+                                message != null && message.boundsInWindow.height > 0f && message.boundsInWindow.width > 0f
+                            }
+                        }
                         ui.capture("floating/${if (night) "night" else "day"}-reply")
                         tap(context.getString(R.string.floating_collapse))
                         ui.await("Collapsed") { !wb.floating.state.value.expanded && ui.has(context.getString(R.string.floating_short)) }
