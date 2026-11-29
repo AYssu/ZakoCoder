@@ -53,7 +53,12 @@ class ConversationEndFollowerDeviceTest {
                         }
                     }
                 } }
-                Thread.sleep(800)
+                val deadline = android.os.SystemClock.uptimeMillis() + 15000
+                while (list.get()?.let { it.layoutInfo.totalItemsCount == 2 && !it.canScrollForward } != true) {
+                    check(android.os.SystemClock.uptimeMillis() < deadline) { "Initial history did not reach its end" }
+                    Thread.sleep(25)
+                }
+                instrumentation.waitForIdleSync()
                 frames.clear()
                 val before = list.get().firstVisibleItemScrollOffset
                 instrumentation.runOnMainSync { source.value += "\n" + "这一段持续输出的文字会在末尾自动换行，已有内容应该平顺向上移动。".repeat(3) }
@@ -63,6 +68,7 @@ class ConversationEndFollowerDeviceTest {
                 val after = list.get().firstVisibleItemScrollOffset
                 val samples = listOf(before) + frames.toList() + after
                 val total = after - before
+                println("FOLLOWER_METRICS dark=$dark before=$before after=$after positions=${samples.distinct()} index=${list.get().firstVisibleItemIndex}")
                 assertTrue("New lines must move history upward", total > 0)
                 assertTrue("Wrapping must have multiple intermediate positions", samples.filter { it > before && it < after }.distinct().size >= 4)
                 val largestStep = samples.zipWithNext { a, b -> b - a }.maxOrNull() ?: 0
