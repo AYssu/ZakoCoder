@@ -1651,11 +1651,12 @@ class AiController(private val context: Context, root: (String) -> File, private
             return true
         }
         val taskSkillSnapshot = mutable.value
-        val availableSkills = withContext(Dispatchers.IO) { skillStore.scan("") }
+        val availableSkills = if (continuation == null) taskSkillSnapshot.skills
+            else withContext(Dispatchers.IO) { skillStore.scan("") }
         val skillSession = try { if (taskSkillSnapshot.skillOnDemand) withContext(Dispatchers.IO) { skillStore.session("", taskSkillSnapshot.enabledSkills, availableSkills) } else null }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { throw AiBudgetException(AiFailure.Skill) }
-        val selectedContent = try { if (skillSession != null) skillSession.catalog() else if (taskSkillSnapshot.enabledSkills.isEmpty()) "" else withContext(Dispatchers.IO) { skillStore.content("", taskSkillSnapshot.enabledSkills) } }
+        val selectedContent = try { if (skillSession != null) skillSession.catalog() else if (taskSkillSnapshot.enabledSkills.isEmpty()) "" else withContext(Dispatchers.IO) { skillStore.content("", taskSkillSnapshot.enabledSkills, availableSkills) } }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { throw AiBudgetException(AiFailure.Skill) }
         val selected = if (explicitSkill == null) selectedContent else
