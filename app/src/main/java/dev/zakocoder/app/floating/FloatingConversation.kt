@@ -49,7 +49,7 @@ class FloatingConversation(private val context: Context, private val failed: () 
     fun allowed() = Settings.canDrawOverlays(context)
     fun enable(): Boolean {
         main()
-        if (!allowed()) { mutable.value = State(failed = true); return false }
+        if (!allowed()) { fail(); return false }
         return try {
             if (!watchingPermission) {
                 appOps.startWatchingMode(android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, context.packageName, permissionChanged)
