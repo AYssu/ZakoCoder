@@ -1,0 +1,4 @@
+<resources>
+    <string name="ai_input_too_long">内容与引用共 %1$d 个字符，超过 %2$d 个字符的发送上限。草稿已保留，请缩短后发送。</string>
+    <string name="ai_input_paste_rejected">输入超过 %1$d 个字符的编辑上限，本次粘贴未应用，原草稿已保留。</string>
+</resources>

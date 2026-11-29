@@ -332,6 +332,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
             onCancel = workbench.ai::cancelQueued, onStart = { if (!workbench.ai.startQueued(it)) messageActionError = true })
         composerState.SaveableStateProvider("${state.projectId}:${state.conversationId}") {
         var input by rememberSaveable { mutableStateOf("") }
+        var pasteRejected by remember(input) { mutableStateOf(false) }
         var slashAction by rememberSaveable { mutableStateOf<AiSlashCommandId?>(null) }
         var slashArgument by remember { mutableStateOf("") }
         var slashError by remember { mutableStateOf<Int?>(null) }
@@ -436,7 +437,14 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         }
         val outgoing = if (quotedMessage.isBlank()) input else stringResource(R.string.ai_quote_context, quotedTurn,
             stringResource(if (quotedUser) R.string.ai_quote_user else R.string.ai_quote_assistant), quotedMessage, input)
-        AiComposerDock(input, { if (it.length <= 16000 - (outgoing.length - input.length)) { input = it; slashError = null } },
+        if (pasteRejected) Text(stringResource(R.string.ai_input_paste_rejected, 64000),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        else if (outgoing.length > 16000) Text(stringResource(R.string.ai_input_too_long, outgoing.length, 16000),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        AiComposerDock(input, {
+            if (it.length <= 64000) { input = it; slashError = null; pasteRejected = false }
+            else pasteRejected = true
+        },
             focusDismissState = composerFocusDismiss, modifier = Modifier.padding(bottom = 4.dp),
             inputEnabled = state.questionContinuation == null && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving,
             awaitingAnswer = state.questionContinuation != null,
