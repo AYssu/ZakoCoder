@@ -23,6 +23,38 @@ class AiCustomSkillsTest {
         assertTrue(File(root, first.path).readText().contains("先说结果，再说证据。"))
     }
 
+    @Test fun taskSnapshotLoadsIdenticalContentWithoutRescanningUnselectedSkills() {
+        val root = temporary.newFolder("snapshot")
+        var rootLookups = 0
+        val skills = AiSkills(AiProjectFiles { rootLookups++; root })
+        val selected = skills.create("project", "selected", "selected workflow", "Selected instructions")
+        repeat(12) { skills.create("project", "unused-$it", "unselected workflow", "Unselected instructions") }
+        val snapshot = skills.scan("project")
+        rootLookups = 0
+        val baseline = skills.content("project", listOf(selected.path))
+        val baselineLookups = rootLookups
+        rootLookups = 0
+        val actual = skills.content("project", listOf(selected.path), snapshot)
+        assertEquals(baseline, actual)
+        assertTrue("Selected-only IO must avoid traversing the whole catalog", rootLookups * 4 < baselineLookups)
+        println("SKILL_SNAPSHOT_ROOT_LOOKUPS catalog=$baselineLookups selected_only=$rootLookups")
+        assertFalse(actual.contains("Unselected instructions"))
+    }
+
+    @Test fun taskSnapshotStillRejectsDamagedOrSymlinkedSelectedBody() {
+        val root = temporary.newFolder("validation")
+        val skills = AiSkills(AiProjectFiles { root })
+        val selected = skills.create("project", "selected", "selected workflow", "Original instructions")
+        val snapshot = skills.scan("project")
+        val body = File(root, selected.path)
+        body.writeText("Damaged metadata")
+        assertThrows(IllegalArgumentException::class.java) { skills.content("project", listOf(selected.path), snapshot) }
+        body.delete()
+        val external = temporary.newFile("outside.md").apply { writeText("Private outside data") }
+        Files.createSymbolicLink(body.toPath(), external.toPath())
+        assertThrows(IllegalArgumentException::class.java) { skills.content("project", listOf(selected.path), snapshot) }
+    }
+
     @Test fun retryingStableSaveAfterRecreationReturnsSameDirectoryAndNeverOverwrites() {
         val root = temporary.newFolder("project")
         val operation = java.util.UUID.randomUUID().toString()
