@@ -133,6 +133,8 @@ internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels:
         notificationStatus = notifications.status()
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    var crashesOpen by rememberSaveable { mutableStateOf(false) }
+    if (crashesOpen) CrashReportsPage({ crashesOpen = false })
     var usageOpen by rememberSaveable { mutableStateOf(false) }
     if (usageOpen) {
         val usage by workbench.ai.usageStatistics.collectAsStateWithLifecycle()
@@ -239,6 +241,9 @@ internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels:
                 onClick = { appPermissionsOpen = true })
             SettingsDivider()
             SettingsRow(stringResource(R.string.running_notifications), stringResource(notificationStatus.label()), glyph = Glyph.Bell, onClick = { editing = "notifications" })
+            SettingsDivider()
+            SettingsRow(stringResource(R.string.crash_reports_title), stringResource(R.string.crash_reports_hint), glyph = Glyph.Info,
+                onClick = { crashesOpen = true })
             SettingsDivider()
             SettingsRow(stringResource(R.string.settings_about_entry), stringResource(R.string.settings_version_footer, installedVersion),
                 glyph = Glyph.Info, onClick = { editing = "about" })

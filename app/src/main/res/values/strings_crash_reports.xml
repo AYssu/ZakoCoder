@@ -1,0 +1,11 @@
+<resources>
+    <string name="crash_reports_title">崩溃记录</string>
+    <string name="crash_reports_hint">查看和导出脱敏记录，反馈闪退问题</string>
+    <string name="crash_reports_privacy">仅保留最近 12 次 Java/Kotlin 崩溃的版本、时间、异常类型和调用位置，不记录异常消息、会话正文或凭据。导出后可在问题反馈中附上文件。系统强杀和原生崩溃可能无法记录。</string>
+    <string name="crash_reports_empty">暂无崩溃记录</string>
+    <string name="crash_reports_failed">操作失败，请重试或检查保存位置。</string>
+    <string name="crash_reports_export">导出记录</string>
+    <string name="crash_reports_feedback">反馈问题</string>
+    <string name="crash_reports_clear">清空崩溃记录</string>
+    <string name="crash_reports_clear_confirm">清空本机保存的崩溃记录？已导出的文件不受影响。</string>
+</resources>
