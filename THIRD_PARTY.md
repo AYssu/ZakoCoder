@@ -209,3 +209,16 @@ Lucide 0.468.0，来源 https://github.com/lucide-icons/lucide/tree/0.468.0/icon
 ## Android 设备 Root 与服务
 
 使用 `com.github.topjohnwu.libsu:core:6.0.0` 与 `com.github.topjohnwu.libsu:service:6.0.0`，官方源码 https://github.com/topjohnwu/libsu/tree/6.0.0 (commit `8c3e80ffe466b89ff875471e542d77e6a1b480c5`) ，Apache-2.0。未修改上游库。完整许可证随 APK 的 `assets/licenses/Libsu-Apache-2.0.txt` 提供；源码头版权归 John “topjohnwu” Wu 及原贡献者所有。依赖仅承接设备已授予的 Root，不提供 Root 获取或绕过系统授权的能力。
+
+## 可选 Codex CLI 终端工具
+
+仅在用户确认安装工具包后，于 Ubuntu 中下载 OpenAI Codex CLI **0.172.0** 完整 standalone 包，不随 APK 分发、不复制上游实现。官方源码及版本：`https://github.com/openai/codex/tree/rust-v0.172.0`，Codex 自有代码 Apache-2.0；保留完整包内原始许可证、版权和各附属组件声明，附属组件仍适用各自许可证。安装脚本为 ZakoCoder 自有实现，不执行远程在线安装脚本。
+
+固定来源 `https://github.com/openai/codex/releases/download/rust-v0.172.0/`：
+
+| 完整包 | 大小（字节） | SHA-256 |
+| --- | --- | --- |
+| `codex-package-aarch64-unknown-linux-musl.tar.gz` | 201917755 | `faf17b8071927f33346a805dc8cb45de4e08c0d75cf0e5e68cecddca28b8861e` |
+| `codex-package-x86_64-unknown-linux-musl.tar.gz` | 200434347 | `63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991` |
+
+摘要对应官方 Release 资产元数据与 `codex-package_SHA256SUMS`；安装保留 `bin/`、`codex-path/`、`codex-resources/`、包清单及其余归档内容，不裁剪为单二进制。使用方式和 PRoot 沙箱限制见[运行环境](docs/RUNTIME.md#codex-cli-终端工具)。
