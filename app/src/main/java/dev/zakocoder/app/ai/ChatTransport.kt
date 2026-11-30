@@ -123,7 +123,7 @@ internal class RequestDiagnosticTrace(
 }
 class AiTransportException(val status: Int? = null, val kind: AiFailure = AiFailure.Protocol, val diagnostic: String = "invalid_response", val retryAfterMillis: Long? = null) : IOException("AI request failed: ${kind.name}") {
     companion object {
-        /** Status-only classification: never retain or display an untrusted provider error body. */
+        /** Status-only exception: provider error bodies never enter exceptions or persisted request logs. */
         internal fun http(status: Int, retryAfterMillis: Long? = null) = AiTransportException(
             status, if (status == 402) AiFailure.Billing else AiFailure.Http, "http_status_$status", retryAfterMillis)
     }
@@ -170,7 +170,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
 
     suspend fun request(config: AiConfig, messages: JSONArray, tools: JSONArray, forceTool: String? = null, proxy: String = "",
         imageData: (suspend (AiImageAttachment) -> String)? = null, toolDelta: (List<AiCallDraft>) -> Unit = {}, observe: (AiRequestLog) -> Unit = {}, reasoningDelta: (String) -> Unit = {},
-        onRetry: (AiRetryEvent) -> Unit = {}, onRetryReset: () -> Unit = {}, cacheKey: String? = null, beforeAttempt: () -> Unit = {}, delta: (String) -> Unit): AiReply = withContext(Dispatchers.IO) {
+        onRetry: (AiRetryEvent) -> Unit = {}, onRetryReset: () -> Unit = {}, cacheKey: String? = null, beforeAttempt: () -> Unit = {}, probeResponse: ((String, Boolean) -> Unit)? = null, delta: (String) -> Unit): AiReply = withContext(Dispatchers.IO) {
         val frozenMessages = messages.toString()
         val frozenTools = tools.toString()
         val frozenConfig = config.copy(requestHeaders = config.requestHeaders.toMap())
@@ -195,7 +195,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
                     },
                     { record -> trace.update(record); observe(record) },
                     { fragment -> if (fragment.isNotEmpty()) beginReplacement(); reasoningDelta(fragment) },
-                    group, attempt, precedingDelay, precedingReason, cacheKey,
+                    group, attempt, precedingDelay, precedingReason, cacheKey, probeResponse,
                     { fragment -> if (fragment.isNotEmpty()) beginReplacement(); delta(fragment) })
                 // A successful empty replacement must not leave an earlier failed answer visible.
                 beginReplacement()
@@ -224,7 +224,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
 
     private suspend fun requestAttempt(originalConfig: AiConfig, messages: JSONArray, tools: JSONArray, forceTool: String?, proxy: String,
         imageData: (suspend (AiImageAttachment) -> String)?, toolDelta: (List<AiCallDraft>) -> Unit, observe: (AiRequestLog) -> Unit, reasoningDelta: (String) -> Unit,
-        retryGroup: String, attempt: Int, retryDelayMs: Long, retryReason: String, cacheKey: String?, delta: (String) -> Unit): AiReply = withContext(Dispatchers.IO) {
+        retryGroup: String, attempt: Int, retryDelayMs: Long, retryReason: String, cacheKey: String?, probeResponse: ((String, Boolean) -> Unit)?, delta: (String) -> Unit): AiReply = withContext(Dispatchers.IO) {
         val config = AiServiceRequestPolicy.effectiveConfig(originalConfig, forceTool)
         AiRequestHeaders.validate(config.requestHeaders)
         val redactor = AiLogRedactor(config.key, config.requestHeaders.values)
@@ -322,12 +322,26 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
                     try {
                         val reply = response.use {
                             update { item -> item.copy(status = it.code) }
-                            if (!it.isSuccessful) throw AiTransportException.http(it.code, AiRetryPolicy.retryAfterMillis(it.header("Retry-After")))
-                            val source = it.body?.source() ?: throw AiTransportException(diagnostic = "missing_body")
-                            if (config.parameters.service.streaming) {
-                                readProvider(source, call, config, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
-                            } else {
-                                readComplete(source, call, config, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
+                            val originalSource = it.body?.source()
+                            val capture = if (probeResponse != null && originalSource != null)
+                                AiProbeResponseCapture(originalSource, redactor) else null
+                            val source = capture?.source ?: originalSource
+                            try {
+                                if (!it.isSuccessful) {
+                                    // Only explicit connection tests read rejected bodies. Keep the HTTP failure
+                                    // even when its body is missing, malformed, too large or interrupted.
+                                    if (capture != null) try { source?.request(AiProbeResponseCapture.LIMIT + 1) }
+                                    catch (_: IOException) { /* Preserve status classification and any partial body. */ }
+                                    throw AiTransportException.http(it.code, AiRetryPolicy.retryAfterMillis(it.header("Retry-After")))
+                                }
+                                if (source == null) throw AiTransportException(diagnostic = "missing_body")
+                                if (config.parameters.service.streaming) {
+                                    readProvider(source, call, config, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
+                                } else {
+                                    readComplete(source, call, config, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
+                                }
+                            } finally {
+                                capture?.result()?.let { preview -> probeResponse?.invoke(preview.body, preview.truncated) }
                             }
                         }
                         update { if (it.complete) it else it.copy(complete = true) }

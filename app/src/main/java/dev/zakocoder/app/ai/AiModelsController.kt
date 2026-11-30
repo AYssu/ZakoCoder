@@ -92,7 +92,16 @@ class AiModelsController(private val context: Context, private val store: AiConf
                         val messages = JSONArray().put(JSONObject().put("role", "user").put("content", "Connection test only. Call connection_probe with ack=ok. No project files or commands are involved."))
                         val reply = transport.request(config, messages, tools, forceTool = if (config.protocol == AiApiProtocol.Anthropic && config.parameters.thinking == AiThinking.Enabled) null else "connection_probe", proxy = proxy(), observe = { log ->
                             mutable.update { state ->
-                                if (owner == generation) state.copy(probeProgress = AiModelProbeProgress.from(log)) else state
+                                if (owner == generation) state.copy(probeProgress = AiModelProbeProgress.from(log).copy(
+                                    responseBody = state.probeProgress?.responseBody.orEmpty(),
+                                    responseTruncated = state.probeProgress?.responseTruncated == true)) else state
+                            }
+                        }, beforeAttempt = {
+                            mutable.update { state -> if (owner == generation) state.copy(probeProgress = AiModelProbeProgress()) else state }
+                        }, probeResponse = { body, truncated ->
+                            mutable.update { state ->
+                                if (owner == generation) state.copy(probeProgress = state.probeProgress?.copy(
+                                    responseBody = body, responseTruncated = truncated)) else state
                             }
                         }) {}
                         if (!runCatching { reply.calls.size == 1 && reply.calls[0].name == "connection_probe" && JSONObject(reply.calls[0].arguments).optString("ack") == "ok" }.getOrDefault(false)) throw AiProbeUnsupported()

@@ -51,15 +51,24 @@ internal fun AiModelProbeProgressContent(state: AiModelsState) {
                 Text(stringResource(R.string.ai_probe_events, progress.events), style = MaterialTheme.typography.labelSmall)
                 progress.firstEventMs?.let { Text(stringResource(R.string.ai_probe_first_event, it), style = MaterialTheme.typography.labelSmall) }
             }
-            if (progress.preview.isNotEmpty()) {
+            val failed = state.probe == AiProbe.Failed
+            val response = if (failed) progress.responseBody else progress.preview
+            var expanded by remember(progress.startedAt) { mutableStateOf(false) }
+            if (failed || response.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(stringResource(R.string.ai_probe_response), style = MaterialTheme.typography.labelMedium)
-                SelectionContainer {
-                    Text(progress.preview, modifier = Modifier.fillMaxWidth().heightIn(max = 176.dp).verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                if (failed) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (expanded) R.string.ai_probe_hide_response else R.string.ai_probe_show_response))
+                } else Text(stringResource(R.string.ai_probe_response), style = MaterialTheme.typography.labelMedium)
+                if (!failed || expanded) {
+                    SelectionContainer {
+                        Text(response.ifEmpty { stringResource(R.string.ai_probe_no_response) },
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 176.dp).verticalScroll(rememberScrollState()),
+                            style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                    if (if (failed) progress.responseTruncated else progress.truncated)
+                        Text(stringResource(R.string.ai_probe_truncated), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (progress.truncated) Text(stringResource(R.string.ai_probe_truncated), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(stringResource(R.string.ai_probe_no_execution), style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
