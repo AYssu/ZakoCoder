@@ -348,8 +348,11 @@ class AiUserQuestionDeviceTest {
         AiDeviceTest.Fixture(context).use { fixture ->
             val ai = start(fixture)
             try {
+                fixture.enqueue(calls = listOf(AiCall("write-before-question", "write_file", JSONObject().put("path", "created.txt").put("content", "created before question").toString())))
                 fixture.enqueue(calls = listOf(question()))
-                main { ai.send("等我确认后再写代码") }
+                main { ai.send("先写文件，再等待确认") }
+                await { ai.state.value.approval != null }
+                main { ai.approve(true) }
                 waitForQuestion(ai)
                 val pending = ai.state.value
                 persisted(fixture) { it.questionContinuation != null && it.phase == AiPhase.AwaitingAnswer }
@@ -367,7 +370,7 @@ class AiUserQuestionDeviceTest {
                 assertTrue(saved.timeline.any { it.text == context.getString(R.string.ai_checkpoint_update_error) })
                 assertFalse(ai.state.value.historyError)
                 main { assertFalse(ai.resumeQuestion("fixture", pending.conversationId, pending.questions.single().id)) }
-                assertEquals(1, fixture.server.requestCount)
+                assertEquals(2, fixture.server.requestCount)
             } finally { main { ai.stop() } }
         }
     }

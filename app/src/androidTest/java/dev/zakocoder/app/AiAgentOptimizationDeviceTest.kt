@@ -121,6 +121,40 @@ class AiAgentOptimizationDeviceTest {
             assertEquals(1, restored.state.value.taskUsage.requests)
         }
     }
+    @Test(timeout = 90000) fun readOnlyBudgetResumeCannotAcquireWriteAccessAfterReload() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            val h = Harness(f)
+            lateinit var ai: AiController
+            main { ai = h.controller(); ai.select("readonly-budget") }; ready(ai)
+            val prompt = "Only inspect this project; do not change files."
+            main { ai.taskLimits = AiTaskLimits(requests = 1) }
+            f.enqueue(calls = listOf(AiCall("readonly-mode", "set_task_mode", JSONObject()
+                .put("mode", "readonly").put("user_request", prompt).toString())))
+            main { assertTrue(ai.send(prompt)) }; await { !ai.state.value.active }
+            assertTrue(ai.state.value.planningMode)
+            assertTrue(ai.state.value.taskDiagnostic.startsWith("task_budget:"))
+            lateinit var restored: AiController
+            main { restored = h.controller(); restored.select("readonly-budget") }; ready(restored)
+            assertTrue(restored.state.value.planningMode)
+            f.enqueue(calls = listOf(AiCall("forged-after-resume", "write_file", "{\"path\":\"must-not-exist.txt\",\"content\":\"bad\"}")))
+            f.enqueue("Read-only work retained")
+            main { assertTrue(restored.continueBudget()) }; await { !restored.state.value.active }
+            assertTrue(restored.state.value.planningMode)
+            assertNull(restored.state.value.approval)
+            assertFalse(File(h.project, "must-not-exist.txt").exists())
+            assertEquals(0, h.changed.get())
+            f.server.takeRequest(5, TimeUnit.SECONDS) ?: error("Missing original request")
+            val resumed = JSONObject(f.server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
+            assertFalse(resumed.getJSONArray("tools").toString().contains("write_file"))
+            assertFalse(resumed.getJSONArray("tools").toString().contains("run_command"))
+            f.server.takeRequest(5, TimeUnit.SECONDS) ?: error("Missing final answer request")
+            f.enqueue(calls = listOf(AiCall("explicit-write", "write_file", "{\"path\":\"allowed-after-new-request.txt\",\"content\":\"new request\"}")))
+            main { assertTrue(restored.send("Now implement the requested change.")) }
+            await { restored.state.value.approval != null }
+            assertFalse(restored.state.value.planningMode)
+            main { restored.stop() }; await { !restored.state.value.active }
+        }
+    }
     @Test(timeout = 90000) fun threeEquivalentToolFailuresPauseBeforeFourthRequest() = runBlocking {
         AiDeviceTest.Fixture(context).use { f ->
             val h = Harness(f); lateinit var ai: AiController

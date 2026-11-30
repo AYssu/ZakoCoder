@@ -157,14 +157,24 @@ class AiSkills(private val files: AiProjectFiles, private val builtIns: AiBuilti
             catch (_: Exception) { AiSkill(path, fallback.take(100), "", false) }
         }
     }
-    fun content(project: String, paths: List<String>): String {
+    fun content(project: String, paths: List<String>): String = content(project, paths, scan(project))
+
+    /** Reuse this task's catalog; selected custom bodies are still reread and validated on IO. */
+    internal fun content(project: String, paths: List<String>, metadataSnapshot: List<AiSkill>): String {
         require(paths.size <= MAX_ENABLED && paths.distinct().size == paths.size)
         require(paths.count { it in AiBuiltinSkills.expressionStyles } <= 1)
-        val available = scan(project).filter { it.valid }.associateBy { it.path }
+        val available = metadataSnapshot.filter { it.valid }.associateBy { it.path }
         val result = paths.joinToString("\n\n") { path ->
-            require(path in available)
-            val text = if (available.getValue(path).builtIn) requireNotNull(builtIns).content(path) else readCustom(project, path)
-            "Skill: ${available.getValue(path).name}; source: $path\n$text"
+            val skill = requireNotNull(available[path])
+            val text = if (skill.builtIn) {
+                require(AiBuiltinSkills.contains(path))
+                requireNotNull(builtIns).content(path)
+            } else {
+                require(path.startsWith(".zakocoder/skills/") && path.endsWith("/SKILL.md"))
+                validateSkillResource(path)
+                readCustom(project, path).also(::validateMarkdown)
+            }
+            "Skill: ${skill.name}; source: $path\n$text"
         }
         require(result.length <= 32000)
         return result

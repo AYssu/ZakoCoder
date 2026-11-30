@@ -224,13 +224,14 @@ internal class AiResponsesStream(private val delta: (String) -> Unit = {},
         if (itemId != null && itemId != match.value.id) bindId(match.key, match.value, itemId)
         return match.key to match.value
     }
-    private fun bindId(index: Int, item: Item, id: String) {
+    private fun bindId(index: Int, item: Item, id: String, terminalSnapshot: Boolean = false) {
         if (id.isEmpty() || id.length > 200) invalid("invalid_tool_identity")
         if (items.any { it.key != index && it.value.id == id }) invalid("responses_duplicate_item_id")
-        if (item.explicitId && item.id != id) invalid("responses_item_identity_mismatch")
+        if (item.explicitId && item.id != id && !(terminalSnapshot && item.type in setOf("reasoning", "function_call")))
+            invalid("responses_item_identity_mismatch")
         item.id = id; item.explicitId = true
     }
-    private fun add(index: Int, value: JSONObject): Item {
+    private fun add(index: Int, value: JSONObject, terminalSnapshot: Boolean = false): Item {
         AiResponsesWire.validateOutputType(value)
         val type = value.getString("type")
         val explicitId = value.has("id")
@@ -241,7 +242,7 @@ internal class AiResponsesStream(private val delta: (String) -> Unit = {},
         if (items.any { it.key != index && it.value.id == id }) invalid("responses_duplicate_item_id")
         val item = items.getOrPut(index) { Item(id, type, explicitId) }
         if (item.type != type) invalid("responses_item_identity_mismatch")
-        if (explicitId) bindId(index, item, id)
+        if (explicitId) bindId(index, item, id, terminalSnapshot)
         if (type == "function_call") {
             if (items.values.count { it.type == "function_call" } > 8) throw AiTransportException(kind = AiFailure.ToolLimit)
             val callId = value.getString("call_id"); val name = value.getString("name")
@@ -274,8 +275,8 @@ internal class AiResponsesStream(private val delta: (String) -> Unit = {},
         }
     }
 
-    private fun snapshot(index: Int, value: JSONObject) {
-        val item = add(index, value)
+    private fun snapshot(index: Int, value: JSONObject, terminalSnapshot: Boolean = false) {
+        val item = add(index, value, terminalSnapshot)
         if (value.optString("status", "completed") !in setOf("completed", "in_progress")) invalid("responses_incomplete_output_item")
         when (item.type) {
             "message" -> {
@@ -374,7 +375,7 @@ internal class AiResponsesStream(private val delta: (String) -> Unit = {},
                 repeat(output.length()) { index ->
                     val value = output.getJSONObject(index)
                     if (value.optString("status", "completed") != "completed") invalid("responses_incomplete_output_item")
-                    snapshot(index, value)
+                    snapshot(index, value, terminalSnapshot = true)
                 }
                 if (items.values.filter { it.type == "function_call" }.map { it.callId }.distinct().size != items.values.count { it.type == "function_call" }) invalid("duplicate_tool_id")
                 items.values.filter { it.type == "function_call" }.forEach { JSONObject(it.arguments.toString()) }

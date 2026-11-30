@@ -87,6 +87,27 @@ class AiProviderTransportDeviceTest {
             assertFalse(wire.toString().contains("opaque-provider-fixture"))
         }
     }
+    @Test(timeout = 30000) fun switchingModelRebuildsNativeHistoryAndCompletesNextResponse() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            val original = AiConfig(f.server.url("/v1").toString(), "fixture-model-a", protocol = AiApiProtocol.Anthropic)
+            // A real transport reply must stamp ownership; a later request uses a different model.
+            f.server.enqueue(MockResponse().setBody(anthropic("first answer")))
+            val first = f.transport.request(original, messages(), JSONArray()) {}
+            f.server.takeRequest()
+            val assistant = first.copy(providerOutput = "[{\"type\":\"redacted_thinking\",\"data\":\"old-model-signed-fixture\"}]").asAssistantMessage()
+            val history = messages().put(assistant).put(JSONObject().put("role", "user").put("content", "Continue"))
+            val saved = history.toString()
+            f.server.enqueue(MockResponse().setBody(anthropic("second answer")))
+            val second = f.transport.request(original.copy(model = "fixture-model-b"), history, JSONArray()) {}
+            assertEquals("second answer", second.text)
+            val request = JSONObject(f.server.takeRequest().body.readUtf8())
+            assertEquals("fixture-model-b", request.getString("model"))
+            assertTrue(request.toString().contains("first answer"))
+            assertFalse(request.toString().contains("old-model-signed-fixture"))
+            assertFalse(request.toString().contains("zako_replay_owner"))
+            assertEquals(saved, history.toString())
+        }
+    }
     @Test(timeout = 30000) fun invalidNativeModelFailsLocallyWithCompletedConfigurationLog() = runBlocking {
         AiDeviceTest.Fixture(context).use { f ->
             var log: AiRequestLog? = null

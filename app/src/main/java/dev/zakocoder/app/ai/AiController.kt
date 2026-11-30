@@ -738,24 +738,46 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
     }
     fun deleteConversation(id: String) {
-        val current = mutable.value; val project = current.projectId ?: return
-        if (current.active || current.restoring || current.permissionsLoading || current.permissionsSaving || current.historyError) return
+        val project = mutable.value.projectId ?: return
+        scope.launch { deleteConversation(project, id) }
+    }
+
+    /** Delete the explicitly selected drawer entry without switching the active workspace. */
+    suspend fun deleteConversation(project: String, id: String): Boolean {
+        val current = mutable.value
+        if (current.active || current.restoring || current.permissionsLoading || current.permissionsSaving || current.historyError) return false
         val generation = ++sessionGeneration
         mutable.update { it.copy(permissionsLoading = true) }
-        scope.launch {
-            try {
+        return try {
+            // Confirmation can outlive its UI scope. Once disk deletion starts, finish
+            // restoring memory and invalidating caches so navigation cannot resurrect it.
+            withContext(NonCancellable) {
                 val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
+                    require(history.listConversations(project).any { it.id == id })
                     history.delete(project, id)
-                    history.load(project, current.conversationId.takeUnless { it == id })
+                    if (current.projectId == project) history.load(project, current.conversationId.takeUnless { it == id }) else null
                 } }
-                if (sessionGeneration == generation && mutable.value.projectId == project) restore(loaded, current.policy)
+                if (sessionGeneration == generation && mutable.value.projectId == current.projectId) {
+                    if (loaded != null) restore(loaded, current.policy)
+                    else mutable.update { it.copy(permissionsLoading = false) }
+                }
                 draftImages.remove(project to id)
                 draftReferences.remove(project to id)
                 unsavedAttachmentHistories.remove(project to id)
                 threads.remove(project)
                 collectUnusedImages()
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (sessionGeneration == generation && mutable.value.projectId == project) mutable.update { it.copy(permissionsLoading = false, historyError = true, error = context.getString(R.string.ai_history_save_error)) } }
+                true
+            }
+        } catch (cancelled: CancellationException) {
+            if (sessionGeneration == generation && mutable.value.projectId == current.projectId)
+                mutable.update { it.copy(permissionsLoading = false) }
+            throw cancelled
+        } catch (_: Exception) {
+            if (sessionGeneration == generation && mutable.value.projectId == current.projectId) mutable.update {
+                it.copy(permissionsLoading = false, historyError = it.historyError || current.projectId == project,
+                    error = context.getString(R.string.ai_history_save_error))
+            }
+            false
         }
     }
     suspend fun deleteProjectHistory(id: String) {
@@ -1239,7 +1261,6 @@ class AiController(private val context: Context, root: (String) -> File, private
         val current = mutable.value
         if (current.questions.none { it.id == questionId && it.answer != null && !it.cancelled }) return false
         val continuation = current.questionContinuation ?: return false
-        if (current.checkpointId == null) return false
         sessionGeneration++; epoch++; grants.clear(); toolGrants.clear(); screenTaskOwner = null
         mutable.update { it.copy(active = true, interrupted = false, phase = AiPhase.Requesting, error = "", retryNotice = "", failureKind = null, taskDiagnostic = "") }
         // Acquire the user-started foreground service before any persistence/network suspension.
@@ -1304,7 +1325,7 @@ class AiController(private val context: Context, root: (String) -> File, private
     }
     fun continueBudget(): Boolean {
         if (mutable.value.active || !mutable.value.taskDiagnostic.startsWith("task_budget:")) return false
-        return send(context.getString(R.string.ai_budget_continue_prompt))
+        return beginTask(context.getString(R.string.ai_budget_continue_prompt), preserveQueue = false, keepReadOnly = true)
     }
     fun send(text: String): Boolean = beginTask(text, preserveQueue = false)
     fun sendWithSkill(text: String, skillPath: String): Boolean {
@@ -1406,7 +1427,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
         return true
     }
-    private fun beginTask(text: String, preserveQueue: Boolean, explicitSkill: String? = null): Boolean {
+    private fun beginTask(text: String, preserveQueue: Boolean, explicitSkill: String? = null, keepReadOnly: Boolean = false): Boolean {
         val id = mutable.value.projectId ?: return false
         if (globalSkillMutable.value.active || mutable.value.active || mutable.value.restoring || mutable.value.historyError || !mutable.value.configured || mutable.value.permissionsLoading || mutable.value.permissionsSaving || mutable.value.imagesLoading || mutable.value.questionContinuation != null || imageMaintenance || models.state.value.loading || models.state.value.saving || (text.isBlank() && mutable.value.pendingImages.isEmpty()) || text.length > 16000) return false
         if (!canStartTask()) {
@@ -1422,7 +1443,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
         if (!preserveQueue) liveQueue.clear()
         sessionGeneration++
-        mutable.update { it.copy(active = true, planningMode = false, interrupted = false, error = "", retryNotice = "", failureKind = null, taskDiagnostic = "", taskPrompt = text, checkpointId = null, taskUsage = AiTaskUsage(), phase = AiPhase.Requesting, plan = emptyList(), round = 0, toolCount = 0, turn = it.turn + 1, turnStatistics = it.retainedTurnStatistics(seal = true), turnTimings = (it.turnTimings + AiTurnTiming(it.turn + 1, System.currentTimeMillis())).takeLast(512)) }; append(text + mutable.value.references.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = "\n\n") { it.render() }.orEmpty(), role = AiRole.User, images = images, inputLength = text.length, inputReferences = mutable.value.references.toList())
+        mutable.update { it.copy(active = true, planningMode = keepReadOnly && it.planningMode, interrupted = false, error = "", retryNotice = "", failureKind = null, taskDiagnostic = "", taskPrompt = text, checkpointId = null, taskUsage = AiTaskUsage(), phase = AiPhase.Requesting, plan = emptyList(), round = 0, toolCount = 0, turn = it.turn + 1, turnStatistics = it.retainedTurnStatistics(seal = true), turnTimings = (it.turnTimings + AiTurnTiming(it.turn + 1, System.currentTimeMillis())).takeLast(512)) }; append(text + mutable.value.references.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = "\n\n") { it.render() }.orEmpty(), role = AiRole.User, images = images, inputLength = text.length, inputReferences = mutable.value.references.toList())
         draftImages.remove(id to mutable.value.conversationId)
         draftReferences.remove(id to mutable.value.conversationId)
         val references = mutable.value.references.toList()
@@ -1466,9 +1487,6 @@ class AiController(private val context: Context, root: (String) -> File, private
                     }
                 }
                 activityChanged()
-                val key = if (continuation != null) requireNotNull(mutable.value.checkpointId) else withContext(Dispatchers.IO) { checkpoints.begin(id, mutable.value.conversationId, mutable.value.turn) }
-                mutable.update { it.copy(checkpointId = key) }
-                if (continuation == null) append(context.getString(R.string.ai_checkpoint_created))
                 withContext(Dispatchers.IO) { val stream = marker.startWrite(); try { stream.write(JSONObject().put("project", id).put("time", System.currentTimeMillis()).toString().toByteArray()); marker.finishWrite(stream) } catch (error: Exception) { marker.failWrite(stream); throw error } }
                 runTask(id, text, references, images, continuation, explicitSkill)
                 append(context.getString(R.string.ai_finished), visible = false); mutable.update { it.copy(phase = AiPhase.Completed) }
@@ -1651,11 +1669,12 @@ class AiController(private val context: Context, root: (String) -> File, private
             return true
         }
         val taskSkillSnapshot = mutable.value
-        val availableSkills = withContext(Dispatchers.IO) { skillStore.scan("") }
+        val availableSkills = if (continuation == null) taskSkillSnapshot.skills
+            else withContext(Dispatchers.IO) { skillStore.scan("") }
         val skillSession = try { if (taskSkillSnapshot.skillOnDemand) withContext(Dispatchers.IO) { skillStore.session("", taskSkillSnapshot.enabledSkills, availableSkills) } else null }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { throw AiBudgetException(AiFailure.Skill) }
-        val selectedContent = try { if (skillSession != null) skillSession.catalog() else if (taskSkillSnapshot.enabledSkills.isEmpty()) "" else withContext(Dispatchers.IO) { skillStore.content("", taskSkillSnapshot.enabledSkills) } }
+        val selectedContent = try { if (skillSession != null) skillSession.catalog() else if (taskSkillSnapshot.enabledSkills.isEmpty()) "" else withContext(Dispatchers.IO) { skillStore.content("", taskSkillSnapshot.enabledSkills, availableSkills) } }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { throw AiBudgetException(AiFailure.Skill) }
         val selected = if (explicitSkill == null) selectedContent else
@@ -1735,7 +1754,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                     if (mutable.value.planningMode) AiPlanning.INSTRUCTION else "Execution; ordinary permissions still apply.")
                 dynamicContext.update("commands", projectCommandContext?.invoke(id).orEmpty())
                 val changeContext = if (mutable.value.policy.permission(AiTool.ReadFile) == AiPermission.Allow) {
-                    try { withContext(Dispatchers.IO) { checkpoints.changeContext(id, requireNotNull(mutable.value.checkpointId)) } }
+                    try { taskChangeContext(id) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { "[Current task change evidence unavailable; do not infer no changes or reuse a previous sample.]" }
                 } else "[Automatic task change evidence disabled by current read permission; do not infer no changes.]"
@@ -2153,9 +2172,31 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
         }
     }
+    private suspend fun taskChangeContext(id: String): String {
+        val key = mutable.value.checkpointId
+            ?: return "[No workspace rollback baseline has been created in this task yet. This is not evidence that external processes or the user made no changes. Inspect current files before editing.]"
+        return withContext(Dispatchers.IO) { checkpoints.changeContext(id, key) }
+    }
+
+    /** Prepare rollback only when a mutating tool is proposed, before authorization or effects.
+     * A plain reply/read-only task never reads and fsyncs the whole workspace just to send.
+     */
+    private suspend fun ensureTaskCheckpoint(id: String) {
+        if (mutable.value.checkpointId != null) return
+        val owner = mutable.value
+        val key = withContext(Dispatchers.IO) { checkpoints.begin(id, owner.conversationId, owner.turn) }
+        mutable.update { it.copy(checkpointId = key) }
+        try { persist() }
+        catch (error: Throwable) {
+            mutable.update { if (it.checkpointId == key) it.copy(checkpointId = null) else it }
+            throw error
+        }
+        append(context.getString(R.string.ai_checkpoint_created))
+    }
+
     private suspend fun changeContextForChildren(id: String): String =
         if (mutable.value.policy.permission(AiTool.ReadFile) != AiPermission.Allow) "[Change evidence unavailable under current read permission.]"
-        else withContext(Dispatchers.IO) { checkpoints.changeContext(id, requireNotNull(mutable.value.checkpointId)) }
+        else taskChangeContext(id)
 
     private suspend fun measureContext(settings: AiConfig, messages: JSONArray, tools: JSONArray): Pair<AiTokenBudget, Int> =
         withContext(Dispatchers.Default) {
@@ -2474,6 +2515,8 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
             else -> Unit
         }
+        // The scan can suspend, so it precedes the authorization loop and its revocation checks.
+        if (tool.writes && mutable.value.policy.permission(tool) != AiPermission.Deny) ensureTaskCheckpoint(id)
         val risk = AiPermissionRisks.classify(tool, args)
         do {
             if (!authorized(event, if (tool == AiTool.WriteFile || tool == AiTool.EditFile) AiReview(path, baselines[path]?.text, editedContent ?: args.getString("content")) else null, forceConfirmation = preparingScreen, risk = risk)) {
