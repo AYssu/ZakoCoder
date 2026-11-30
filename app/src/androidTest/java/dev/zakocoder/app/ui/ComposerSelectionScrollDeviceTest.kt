@@ -71,7 +71,8 @@ class ComposerSelectionScrollDeviceTest {
                 val editor = TextFieldState(source, TextRange(source.length))
                 scenario.onActivity { activity ->
                     activity.setContent {
-                    CompositionLocalProvider(LocalWorkbenchDark provides dark) {
+                    // Each theme uses a fresh editor; reset its remembered scroll/gesture state too.
+                    key(dark) { CompositionLocalProvider(LocalWorkbenchDark provides dark) {
                         WorkbenchMiuixTheme(dark) {
                             Surface(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("selection-$dark")) {
                                 Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -82,13 +83,16 @@ class ComposerSelectionScrollDeviceTest {
                             }
                         }
                     }
-                } }
+                } } }
                 ui.await("Stateful composer mounted") { nodes { all -> all.any { it.config.getOrNull(SemanticsActions.SetText) != null } && all.any { it.config.getOrNull(SemanticsProperties.TestTag) == "selection-$dark" } } }
                 nodes { all -> assertTrue(field(all).config[SemanticsActions.RequestFocus].action!!.invoke()) }
                 ui.await("Keyboard resized editor") {
                     val visible = java.util.concurrent.atomic.AtomicBoolean()
-                    scenario.onActivity { activity -> visible.set(androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
-                        ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true) }
+                    scenario.onActivity { activity ->
+                        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                        visible.set(insets?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true &&
+                            insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom > 0)
+                    }
                     visible.get()
                 }
                 instrumentation.waitForIdleSync()

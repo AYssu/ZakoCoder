@@ -143,7 +143,7 @@ Full 增加了实际随 APK 分发的包集合，不能沿用“仅在用户设�
 - Kotlin、Coroutines、AndroidX、Compose：Apache-2.0 等各自上游声明，通过 Maven 仓库解析。
 - Apache Commons Compress（Apache-2.0）：XZ/TAR 安全解包；XZ for Java：上游公开领域声明及附属许可，保留依赖内声明。
 - JUnit 4（EPL-1.0）和 AndroidX Test：仅测试依赖，不作为用户项目预置数据。
-- Gradle Wrapper：标准启动脚本和 jar，原始版权声明保留；仓库构建固定 Gradle 9.9.1，官方分发 `https://services.gradle.org/distributions/gradle-9.9.1-bin.zip`，SHA-256 `d8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228`。上文手机开发工具包的 Gradle 8.13 是独立安装版本，未随宿主构建升级。
+- Gradle Wrapper：标准启动脚本和 jar，原始版权声明保留；仓库构建固定 Gradle 9.9.2，官方分发 `https://services.gradle.org/distributions/gradle-9.9.2-bin.zip`，SHA-256 `971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b`。上文手机开发工具包的 Gradle 8.13 是独立安装版本，未随宿主构建升级。
 
 新增或更新第三方材料需记录组件、精确版本/提交、官方来源、许可、修改、摘要和分发方式；不得删除声明。对二进制对应源码不明确的组件，不能将“未提交 Git”当作无需许可审查的理由。
 
@@ -164,12 +164,12 @@ Chat Completions 请求、SSE delta 和工具关联按公开协议独立实现�
 
 ## Markdown
 
-CommonMark Java `org.commonmark:commonmark:0.32.0` 与 `commonmark-ext-gfm-tables:0.32.0`，官方来源 https://github.com/commonmark/commonmark-java/tree/commonmark-parent-0.32.0 ，标签提交 `e68f0313173a93bed91df680faab42c1ffb9f5cf`，未修改上游。BSD-2-Clause，原有源码版权及许可 `assets/licenses/CommonMark-BSD-2-Clause.txt` 保留；0.32.0 两个 Maven JAR 的 `META-INF/LICENSE.txt` 声明 Atlassian Pty Ltd，原文另附 `assets/licenses/CommonMark-Maven-BSD-2-Clause.txt`，不以旧声明替换制品通知。Maven JAR 上游声明保留。只解析 AST，Compose 渲染由本项目实现，不引入 WebView 或网络图片加载。
+CommonMark Java `org.commonmark:commonmark:0.33.0` 与 `commonmark-ext-gfm-tables:0.33.0`，官方来源 https://github.com/commonmark/commonmark-java/tree/commonmark-parent-0.33.0 ，标签提交 `9449f074e418c26c4a4473c27c874b4d025f3742`，未修改上游。BSD-2-Clause，原有源码版权及许可 `assets/licenses/CommonMark-BSD-2-Clause.txt` 保留；0.33.0 两个 Maven JAR 的 `META-INF/LICENSE.txt` 声明 Atlassian Pty Ltd，原文另附 `assets/licenses/CommonMark-Maven-BSD-2-Clause.txt`，不以旧声明替换制品通知。Maven JAR 上游声明保留。只解析 AST，Compose 渲染由本项目实现，不引入 WebView 或网络图片加载。
 
 | Markdown 制品 | SHA-256 |
 | --- | --- |
-| commonmark-0.32.0.jar | `a7075291a1ff852df6e185963a0016d24913abf689f4f913d017d9ff19a14ac2` |
-| commonmark-ext-gfm-tables-0.32.0.jar | `511b9a282c991560acab6ab087a7f25e4ce94747aa3bfa6e08be32d9adc77be0` |
+| commonmark-0.33.0.jar | `9f92ba931b9318d091f3491291858eb61b518b0b554cb79520cf645d55c3b533` |
+| commonmark-ext-gfm-tables-0.33.0.jar | `0c7d4dd4a65e76526f5ab6f8a5ad5c6148f8bd4d9b48b021ea4529088070cb19` |
 
 ## 内置手机 Skill 指令
 

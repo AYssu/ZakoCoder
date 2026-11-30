@@ -38,7 +38,7 @@ jobs:
           cache-provider: basic
       - name: Build isolated UI test applications
         run: |
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PruntimeVerification=true -PcompatibilityAbis=x86_64
       - name: Start API 35 emulator at phone dimensions
         timeout-minutes: 10
