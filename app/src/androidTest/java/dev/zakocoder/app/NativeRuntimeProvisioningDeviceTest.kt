@@ -29,6 +29,24 @@ class NativeRuntimeProvisioningDeviceTest {
         assertTrue(result.output, result.output.contains("BASE_RUNTIME_OK"))
     }
 
+    @Test(timeout = 1200000) fun installIsolatedGitEnvironment(): Unit = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        requireIsolatedDevice()
+        val runtime = LinuxRuntime(context)
+        runtime.workspaces.mkdirs()
+        installBase(runtime)
+        val tools = DevelopmentTools.required(emptySet())
+        val settings = AppSettings()
+        val before = runtime.execute(DevelopmentTools.doctorScript(tools), null, settings)
+        val packages = DevelopmentTools.packages(DevelopmentTools.parse(before.output, tools))
+        if (packages.isNotEmpty()) {
+            val result = runtime.execute(DevelopmentTools.installScript(packages), null, settings, timeoutMillis = 10 * 60 * 1000L)
+            assertEquals(result.output.takeLast(3000), 0, result.exitCode)
+        }
+        val after = runtime.execute(DevelopmentTools.doctorScript(tools), null, settings)
+        assertTrue(DevelopmentTools.parse(after.output, tools).all { it.status == ToolStatus.Ready })
+    }
+
     /** Explicit network provisioning for the HTTP matrix; does not install Node/npm or Android tools. */
     @Test(timeout = 1200000) fun installIsolatedPythonEnvironment(): Unit = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -23,6 +23,20 @@ import kotlin.coroutines.resumeWithException
 // A single response must leave room for the user request and other entries in 512k history.
 internal const val AI_RESPONSE_TEXT_LIMIT = 256000
 
+private val CHAT_REASONING_DIAGNOSTIC_KEYS = setOf("reasoning_content", "reasoning", "reasoning_details", CHAT_REASONING_DETAILS_KEY)
+
+private fun scrubChatDiagnosticReasoning(value: Any?): Any? = when (value) {
+    is JSONObject -> JSONObject().apply {
+        value.keys().forEach { name ->
+            put(name, if (name in CHAT_REASONING_DIAGNOSTIC_KEYS) "[reasoning content omitted]"
+            else scrubChatDiagnosticReasoning(value.get(name)))
+        }
+    }
+    is JSONArray -> JSONArray().apply { repeat(value.length()) { put(scrubChatDiagnosticReasoning(value.get(it))) } }
+    else -> value
+}
+
+
 /** Map only fixed local failure labels; never persist an exception/provider message. */
 private fun diagnosticCode(value: String): DiagnosticCode? = when (value) {
     "dns_resolution_failed" -> DiagnosticCode.NameResolutionFailed
@@ -30,7 +44,7 @@ private fun diagnosticCode(value: String): DiagnosticCode? = when (value) {
     "connect_failed" -> DiagnosticCode.ConnectFailed
     "network_read_or_connect_timeout", "request_timeout" -> DiagnosticCode.Timeout
     "stream_eof", "missing_done", "missing_completion" -> DiagnosticCode.StreamIncomplete
-    "malformed_json", "invalid_response_structure", "missing_body" -> DiagnosticCode.MalformedResponse
+    "malformed_json", "malformed_model_catalog", "invalid_response_structure", "missing_body" -> DiagnosticCode.MalformedResponse
     "invalid_request_configuration", "invalid_proxy" -> DiagnosticCode.InvalidConfiguration
     "network_io_failed" -> DiagnosticCode.Io
     // Wire-level rejections stay bucketed: the code is a fixed label, never provider text.
@@ -279,7 +293,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
             AiApiProtocol.Responses -> AiResponsesWire.diagnostic(AiResponsesWire.request(config, diagnosticMessages, tools, forceTool).also { AiServiceRequestPolicy.apply(config, it, cacheKey) })
             AiApiProtocol.Anthropic -> AiAnthropicWire.diagnostic(body)
             AiApiProtocol.Gemini -> AiGeminiWire.diagnostic(body)
-            AiApiProtocol.ChatCompletions -> JSONObject(body.toString()).put("messages", diagnosticMessages)
+            AiApiProtocol.ChatCompletions -> JSONObject(body.toString()).put("messages", scrubChatDiagnosticReasoning(diagnosticMessages))
         }).toString()
         update { it.copy(request = clean(diagnosticPayload).take(240000), requestBytes = payload.toByteArray().size,
             truncated = diagnosticPayload.length > 240000 || imageMessages.omitted > 0) }

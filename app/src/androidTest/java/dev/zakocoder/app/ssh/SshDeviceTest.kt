@@ -109,6 +109,24 @@ class SshDeviceTest {
         assertTrue(listing.getJSONArray("entries").toString().contains(path))
     }
 
+    @Test fun stickySharedParentAcceptsPrivateStagingButUnrestrictedParentIsRejected() = runBlocking {
+        trust()
+        val open = "$id-open"
+        val sticky = "$id-sticky"
+        try {
+            assertEquals(0, execute("mkdir -- ${SshSafety.quote(open)} ${SshSafety.quote(sticky)}; " +
+                "chmod 0777 ${SshSafety.quote(open)}; chmod 1777 ${SshSafety.quote(sticky)}").getInt("exit_code"))
+            val rejected = try {
+                controller.execute(id, action("write_file").put("path", "$open/proof.txt").put("content", "fixture")); null
+            } catch (error: SshException) { error }
+            assertNotNull("A world-writable non-sticky parent must fail", rejected)
+            controller.execute(id, action("write_file").put("path", "$sticky/proof.txt").put("content", "fixture"))
+            assertEquals("fixture", controller.execute(id, action("read_file").put("path", "$sticky/proof.txt")).getString("content"))
+        } finally {
+            execute("rm -rf -- ${SshSafety.quote(open)} ${SshSafety.quote(sticky)}")
+        }
+    }
+
     @Test fun symlinkAndTraversalCannotRedirectSftp() = runBlocking {
         trust()
         assertEquals(0, execute("ln -s /etc/passwd " + SshSafety.quote(id + "-link")).getInt("exit_code"))

@@ -16,6 +16,26 @@ class AiModelsDeviceTest {
     private suspend fun await(check: () -> Boolean) = withTimeout(25000) { while (!check()) delay(35) }
     private fun draft(f: AiDeviceTest.Fixture, id: String? = "legacy", model: String = "fixture-code") = AiModelDraft(id, "device-check", f.server.url("/v1").toString(), model, null)
 
+    @Test(timeout = 30000) fun lostKeystoreKeyDoesNotRotateAliasOrOverwriteExistingProfiles() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            withContext(Dispatchers.IO) {
+                f.config.saveProfile(draft(f, null).copy(name = "retained-profile", replacementKey = "fixture-only-replacement"))
+                val catalog = f.config.catalog()
+                val file = File(context.filesDir, "${f.token}-profiles-v2.json")
+                val before = file.readBytes()
+                val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(f.alias) }
+                assertEquals(catalog, f.config.catalog())
+                try { f.config.load(); fail("Missing key must be explicit") } catch (_: AiConfigException.KeyUnavailable) { }
+                try {
+                    f.config.saveProfile(draft(f, null).copy(replacementKey = "fixture-new-key"))
+                    fail("Existing ciphertext must not be orphaned")
+                } catch (_: AiConfigException.KeyUnavailable) { }
+                assertArrayEquals(before, file.readBytes())
+                assertFalse(keys.apply { load(null) }.containsAlias(f.alias))
+            }
+        }
+    }
+
     @Test(timeout = 100000) fun legacyMigrationProfilesCredentialsAndRollbackPreserveData() = runBlocking {
         AiDeviceTest.Fixture(context).use { f ->
             val legacy = File(context.filesDir, "${f.token}.json"); val original = legacy.readBytes()

@@ -41,6 +41,8 @@ data class AiState(val fileAttachments: List<AiFileAttachment> = emptyList(), va
     val plan: List<AiPlanStep> = emptyList(), val phase: AiPhase = AiPhase.Idle, val round: Int = 0, val toolCount: Int = 0,
     val approval: AiApproval? = null, val changes: List<AiChange> = emptyList(), val endpoint: String = "", val model: String = "", val hasKey: Boolean = false, val configured: Boolean = false, val configurationRevision: Int = 0, val interrupted: Boolean = false, val error: String = "")
 
+internal fun compactionResultFits(budget: AiTokenBudget): Boolean = budget.fits
+
 class AiController(private val context: Context, root: (String) -> File, private val editorOpen: (String, String) -> Boolean,
     private val command: suspend (String, String) -> CommandResult, private val activityChanged: () -> Unit, private val filesChanged: () -> Unit,
     transport: ChatTransport = ChatTransport(), private val config: AiConfigStore = AiConfigStore(context),
@@ -1572,6 +1574,11 @@ class AiController(private val context: Context, root: (String) -> File, private
                     }, diagnosticTask, phase = ended.phase, failure = ended.failureKind, active = false,
                         code = taskStopDiagnosticCode(ended.taskDiagnostic),
                         turn = ended.turn, round = ended.round, events = ended.toolCount))
+                    withContext(Dispatchers.IO) {
+                        try { withTimeoutOrNull(1_000) { diagnostics.flush() } }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* The task result remains authoritative. */ }
+                    }
                 }
             }
             if (!paused && mutable.value.phase == AiPhase.Completed && !mutable.value.historyError) {
@@ -2305,7 +2312,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             withoutPinnedSkillBodies(tail, currentState).filterNot { it.optBoolean("zako_memory_snapshot") }.forEach(result::put)
             currentState?.let(result::put)
             val budget = tokenBudget(settings, result, tools)
-            if (!budget.fits || budget.shouldCompress) throw AiTransportException(kind = AiFailure.Compaction, diagnostic = "summary_still_exceeds_context_threshold")
+            if (!compactionResultFits(budget)) throw AiTransportException(kind = AiFailure.Compaction, diagnostic = "summary_still_exceeds_context_threshold")
             val chars = result.toString().length
             currentCoroutineContext().ensureActive()
             Triple(result, budget, chars)

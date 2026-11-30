@@ -102,7 +102,12 @@ class MessageCopyPopupDeviceTest {
         MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, point.x, point.y, 0).also {
             try { instrumentation.sendPointerSync(it) } finally { it.recycle() }
         }
-        if (long) Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
+        if (long) {
+            // Input injection acceptance does not mean the app handled DOWN yet. Start the
+            // hold after its main queue drains so a busy CI device cannot batch DOWN/UP as a tap.
+            instrumentation.waitForIdleSync()
+            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
+        }
         MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, point.x, point.y, 0).also {
             try { instrumentation.sendPointerSync(it) } finally { it.recycle() }
         }
@@ -180,6 +185,7 @@ class MessageCopyPopupDeviceTest {
             for (value in listOf(user, assistant)) {
                 main { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", "fixture-before-selection")) }
                 press(value, true)
+                if (shown(context.getString(R.string.ai_quote_message))) capture(false, "long-press-unexpected-actions")
                 assertFalse("Long press must not open message actions", shown(context.getString(R.string.ai_quote_message)))
                 val copyLabel = context.getString(android.R.string.copy)
                 fun copyNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {

@@ -35,15 +35,30 @@ class ProjectWorkflowDeviceTest {
         AiDeviceTest.Fixture(context).use { f ->
             val root = File(f.root, "project").apply { mkdirs() }
             val wrapper = object : ContextWrapper(context) { override fun getFilesDir() = File(f.root, "reference-control").apply { mkdirs() } }
+            val releaseHistoryLoad = java.util.concurrent.CountDownLatch(1)
+            val history = object : AiHistoryStore(File(f.root, "reference-history")) {
+                override fun load(projectId: String, conversation: String?): Loaded {
+                    if (projectId == "project-a") {
+                        check(releaseHistoryLoad.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
+                            "Test did not release the initial history load"
+                        }
+                    }
+                    return super.load(projectId, conversation)
+                }
+            }
             lateinit var ai: AiController
-            main {
-                ai = AiController(wrapper, { root }, { _, _ -> false }, { _, _ -> error("No command expected") }, {}, {}, f.transport, f.config, history = f.history)
-                ai.select("project-a")
-                assertTrue(ai.state.value.permissionsLoading)
-                assertFalse("Rejected send never consumes caller input", ai.send("not yet ready"))
-                assertFalse(ai.referenceProject("project-b", AiReference("b.kt", "B_ONLY")))
-                assertEquals("project-a", ai.state.value.projectId)
-                assertTrue(ai.state.value.references.isEmpty())
+            try {
+                main {
+                    ai = AiController(wrapper, { root }, { _, _ -> false }, { _, _ -> error("No command expected") }, {}, {}, f.transport, f.config, history = history)
+                    ai.select("project-a")
+                    assertTrue(ai.state.value.permissionsLoading)
+                    assertFalse("Rejected send never consumes caller input", ai.send("not yet ready"))
+                    assertFalse(ai.referenceProject("project-b", AiReference("b.kt", "B_ONLY")))
+                    assertEquals("project-a", ai.state.value.projectId)
+                    assertTrue(ai.state.value.references.isEmpty())
+                }
+            } finally {
+                releaseHistoryLoad.countDown()
             }
             await { !ai.state.value.permissionsLoading && !ai.state.value.skillsLoading }
             main { assertTrue(ai.referenceProject("project-b", AiReference("b.kt", "B_ONLY"))) }
@@ -566,7 +581,14 @@ class ProjectWorkflowDeviceTest {
                     assertEquals(7, result.exitCode)
                     assertTrue(tasks.log(id, tasks.state.value.runs.first().id).contains("last line"))
                     val timeoutScript = "printf 'timeout started\\n'; sleep 30; touch timeout-late"
-                    try { tasks.observed(id, timeoutScript, 1000, {}) } catch (_: TimeoutCancellationException) { }
+                    try { tasks.observed(id, timeoutScript, 1000, {}); fail("Expected the command timeout") }
+                    catch (failure: dev.zakocoder.app.workflow.ProjectCommandFailure) { assertTrue(failure.timedOut) }
+                    val outerTimeoutScript = "printf 'outer timeout started\\n'; sleep 30; touch outer-timeout-late"
+                    try {
+                        withTimeout(1000) { tasks.observed(id, outerTimeoutScript, 60000, {}) }
+                        fail("Expected caller cancellation to propagate")
+                    } catch (_: TimeoutCancellationException) { }
+                    assertFalse(File(root, "outer-timeout-late").exists())
                     val cancelScript = "printf 'cancel started\\n'; sleep 30; touch cancel-late"
                     val job = launch { tasks.observed(id, cancelScript, 60000, {}) }
                     await { tasks.state.value.log.contains("cancel started") }; job.cancelAndJoin()

@@ -27,9 +27,15 @@ class DoctorDiagnosticsDeviceTest {
         val output = File(base.cacheDir, "apk-install/doctor-${UUID.randomUUID()}.zip").apply { parentFile!!.mkdirs() }
         val context = object : ContextWrapper(base) {
             override fun getCacheDir() = root
+            override fun getNoBackupFilesDir() = File(root, "private").apply { mkdirs() }
         }
         val uri: Uri get() = FileProvider.getUriForFile(base, "${base.packageName}.apk-files", output)
-        fun close() { root.deleteRecursively(); output.delete() }
+        private val exports = mutableListOf<Uri>()
+        fun destination(): Uri = createTransferDocument(UUID.randomUUID().toString(), "diagnostics.zip").also { exports += it }
+        fun close() {
+            exports.forEach { runCatching { android.provider.DocumentsContract.deleteDocument(base.contentResolver, it) } }
+            root.deleteRecursively(); output.delete()
+        }
     }
 
     @Test(timeout = 30_000) fun runningTaskExportsAValidZipThroughContentUriWithoutStoppingOrRevealingPayloads() = runBlocking {
@@ -38,14 +44,16 @@ class DoctorDiagnosticsDeviceTest {
             val secret = "private-doctor-test-only"
             val state = AiState(active = true, phase = AiPhase.Receiving, taskPrompt = secret,
                 requests = listOf(AiRequestLog(status = 200, events = 17, textChars = 150, response = secret)))
+            CrashReports(File(f.context.noBackupFilesDir, "crash-reports")).record(IllegalStateException(secret), false)
             val doctor = DoctorController(f.context) { DoctorInput(state, WorkbenchState(), McpState(), SshState()) }
             val token = doctor.prepare()
             assertTrue(doctor.state.value.ready)
             assertFalse(doctor.state.value.busy)
-            doctor.writePrepared(f.uri, token)
+            val destination = f.destination()
+            doctor.writePrepared(destination, token)
             val entries = linkedMapOf<String, String>()
             withContext(Dispatchers.IO) {
-                ZipInputStream(f.output.inputStream()).use { zip ->
+                ZipInputStream(base.contentResolver.openInputStream(destination)!!).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
                         entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
@@ -54,7 +62,10 @@ class DoctorDiagnosticsDeviceTest {
             }
             assertEquals(setOf("README.txt", "report.json", "events.jsonl"), entries.keys)
             assertFalse(entries.values.any { it.contains(secret) })
-            val ai = JSONObject(entries.getValue("report.json")).getJSONObject("ai")
+            val report = JSONObject(entries.getValue("report.json"))
+            assertEquals("java.lang.IllegalStateException", report.getJSONObject("system").getJSONArray("recentCrashes")
+                .getJSONObject(0).getString("exceptionClass"))
+            val ai = report.getJSONObject("ai")
             assertTrue(ai.getBoolean("active"))
             assertEquals("Receiving", ai.getString("phase"))
             assertEquals(17, ai.getJSONArray("requests").getJSONObject(0).getInt("events"))
@@ -77,8 +88,9 @@ class DoctorDiagnosticsDeviceTest {
             try { documents.writePrepared(f.uri, "../escape"); fail("Invalid token must fail") }
             catch (_: IllegalArgumentException) { }
             assertEquals("Preserve destination", f.output.readText())
-            documents.writePrepared(f.uri, token)
-            assertTrue(f.output.readBytes().take(2) == listOf(80.toByte(), 75.toByte()))
+            val destination = f.destination()
+            documents.writePrepared(destination, token)
+            assertTrue(base.contentResolver.openInputStream(destination)!!.use { it.read() == 80 && it.read() == 75 })
             documents.discard(token)
         } finally { f.close() }
     }

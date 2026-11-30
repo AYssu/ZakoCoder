@@ -24,6 +24,13 @@ class ExternalProxySettingsDeviceTest {
         NetworkProxy.configureSocksAuthentication(null)
     }
 
+    @Test fun malformedPersistedProxyCannotTurnIntoADirectRuntimeConnection() {
+        context.getSharedPreferences("development-settings", Context.MODE_PRIVATE).edit()
+            .putString("proxy", "unsupported://fixture.invalid:99").commit()
+        assertEquals("unsupported://fixture.invalid:99", repository.load().proxy)
+        assertThrows(IllegalArgumentException::class.java) { repository.proxyForRuntime() }
+    }
+
     private fun markLegacyPort(port: Int) {
         context.getSharedPreferences("proxy-kernel", Context.MODE_PRIVATE).edit().putInt("port", port).commit()
     }

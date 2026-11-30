@@ -5,6 +5,7 @@ import dev.zakocoder.app.editor.FileBaseline
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.FileAlreadyExistsException
 
 /** Blocking IO; the controller supplies Dispatchers.IO. */
 class AiProjectFiles(private val root: (String) -> File) {
@@ -52,6 +53,7 @@ class AiProjectFiles(private val root: (String) -> File) {
         validateContent(content)
         val file = resolve(id, path)
         return if (before != null) store.save(before, content) else {
+            val canonicalRoot = root(id).canonicalFile.toPath()
             if (Files.exists(file.toPath(), NOFOLLOW_LINKS)) throw AiFileFailure(AiFileFailure.Reason.TARGET_EXISTS)
             if (!file.parentFile.isDirectory) throw AiFileFailure(AiFileFailure.Reason.PARENT_MISSING)
             val temporary = File.createTempFile(".zakocoder-ai-", ".tmp", file.parentFile)
@@ -61,7 +63,13 @@ class AiProjectFiles(private val root: (String) -> File) {
                 val bytes = ByteArray(encoded.remaining()); encoded.get(bytes)
                 java.io.FileOutputStream(temporary).use { it.write(bytes); it.fd.sync() }
                 resolve(id, path)
-                Files.move(temporary.toPath(), file.toPath())
+                // Re-resolve immediately before publishing. This narrows the parent-symlink race but
+                // cannot eliminate it because path-based move resolves the destination again.
+                if (!file.parentFile.canonicalFile.toPath().startsWith(canonicalRoot)) {
+                    throw AiFileFailure(AiFileFailure.Reason.INVALID_PATH)
+                }
+                try { publishNewAiFile(temporary.toPath(), file.toPath()) }
+                catch (_: FileAlreadyExistsException) { throw AiFileFailure(AiFileFailure.Reason.TARGET_EXISTS) }
                 store.open(id, path)
             } finally { temporary.delete() }
         }
@@ -121,4 +129,24 @@ fun AiProjectFiles.snapshot(id: String): AiFileSnapshot {
     }
     visit("", 0)
     return AiFileSnapshot(collected, limited, existing, listingComplete)
+}
+
+/** Reserve the new name exclusively: Android SELinux may reject hard links even in app storage.
+ * Readers can observe a partially written new file until this call returns. On IO failure retain it
+ * for inspection; deleting by path could remove a concurrent writer's replacement. Never truncate
+ * or replace an existing file (including a symlink), and never retry with overwrite semantics.
+ */
+internal fun publishNewAiFile(temporary: java.nio.file.Path, target: java.nio.file.Path) {
+    java.nio.channels.FileChannel.open(temporary, java.nio.file.StandardOpenOption.READ, NOFOLLOW_LINKS).use { source ->
+        java.nio.channels.FileChannel.open(target, java.nio.file.StandardOpenOption.CREATE_NEW,
+            java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS).use { destination ->
+            val buffer = java.nio.ByteBuffer.allocate(8192)
+            while (source.read(buffer) != -1) {
+                buffer.flip()
+                while (buffer.hasRemaining()) destination.write(buffer)
+                buffer.clear()
+            }
+            destination.force(true)
+        }
+    }
 }

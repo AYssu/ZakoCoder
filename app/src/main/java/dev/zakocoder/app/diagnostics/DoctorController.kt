@@ -104,6 +104,10 @@ class DoctorController internal constructor(private val context: Context, privat
             .put("manufacturer", safeSystemText(Build.MANUFACTURER)).put("model", safeSystemText(Build.MODEL))
             .put("abis", JSONArray(Build.SUPPORTED_ABIS.filter { it in setOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86") }))
             .put("uptimeMs", SystemClock.uptimeMillis())
+            .put("recentCrashes", try {
+                crashMarkersReport(CrashReports(java.io.File(context.noBackupFilesDir, "crash-reports")).snapshot())
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { warnings += "CRASH_METADATA_UNAVAILABLE"; JSONArray() })
             .put("notificationsEnabled", notifications.areNotificationsEnabled())
             .put("batteryOptimizationExempt", power.isIgnoringBatteryOptimizations(context.packageName))
             .put("powerSaveMode", power.isPowerSaveMode).put("deviceIdleMode", power.isDeviceIdleMode)
