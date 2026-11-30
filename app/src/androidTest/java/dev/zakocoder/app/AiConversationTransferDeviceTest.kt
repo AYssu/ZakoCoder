@@ -155,14 +155,50 @@ class AiConversationTransferDeviceTest {
             val content = "# Portable conversation\n\nA prepared snapshot survives the document picker.\n"
             val token = AiConversationDocuments(f.isolated).prepare(content)
             assertEquals(token, UUID.fromString(token).toString())
-            val destination = File(f.documents, "conversation.md")
-            val uri = FileProvider.getUriForFile(base, "${base.packageName}.apk-files", destination)
+            val uri = createTransferDocument(f.token, "conversation.md")
             // A fresh helper represents an Activity/controller recreated while the picker was open.
             AiConversationDocuments(f.isolated).writePrepared(uri, token)
             withContext(Dispatchers.IO) {
-                assertEquals(content, destination.readText(Charsets.UTF_8))
+                assertEquals(content, base.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
                 assertFalse(File(f.isolated.cacheDir, "conversation-exports-v1/$token.txt").exists())
+                assertTrue(android.provider.DocumentsContract.deleteDocument(base.contentResolver, uri))
             }
+        } finally { f.close() }
+    }
+
+    @Test(timeout = 60_000) fun failedCommitVerificationCleansTheRenamedUriAndRetainsPreparedSnapshot() = runBlocking {
+        val f = Fixture()
+        try {
+            val documents = AiConversationDocuments(f.isolated)
+            val token = documents.prepare("# Verify before success\n")
+            val authority = "${InstrumentationRegistry.getInstrumentation().context.packageName}.transfer-documents"
+            val uri = createTransferDocument(f.token, "commit-mismatch.md")
+            try { documents.writePrepared(uri, token); fail("A provider name mismatch must fail verification") }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: IOException) {}
+            val rewritten = android.provider.DocumentsContract.buildDocumentUri(authority, "${f.token}/rewritten.md")
+            assertTrue("Prepared snapshot is retained after provider failure",
+                File(f.isolated.cacheDir, "conversation-exports-v1/$token.txt").exists())
+            assertTrue("Cleanup must use the new URI returned by rename", runCatching {
+                base.contentResolver.openInputStream(rewritten)!!.use { it.read() }
+            }.isFailure)
+        } finally { f.close() }
+    }
+
+    @Test(timeout = 60_000) fun selectedExistingDocumentIsRejectedWithoutTruncationOrRename() = runBlocking {
+        val f = Fixture()
+        try {
+            val documents = AiConversationDocuments(f.isolated)
+            val token = documents.prepare("# Replacement\n")
+            val authority = "${InstrumentationRegistry.getInstrumentation().context.packageName}.transfer-documents"
+            val uri = createTransferDocument(f.token, "existing.md")
+            try {
+                base.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write("original user content") }
+                try { documents.writePrepared(uri, token); fail("An existing document must not be truncated") }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: IOException) {}
+                assertEquals("original user content", base.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+            } finally { android.provider.DocumentsContract.deleteDocument(base.contentResolver, uri) }
         } finally { f.close() }
     }
 

@@ -28,8 +28,15 @@ data class AiTurnStatistics private constructor(
         require(record.turn == turn)
         val existing = contributions.firstOrNull { it.id == record.id }
         // Cancellation and socket callbacks can both publish the same terminal observation.
-        if (existing?.complete == true) return this
-        val contribution = Contribution.from(record)
+        val observed = Contribution.from(record)
+        if (existing?.complete == true) {
+            // Late usage must agree with the terminal log without reopening or double-counting it.
+            val merged = existing.copy(input = existing.input ?: observed.input,
+                output = existing.output ?: observed.output, cache = existing.cache ?: observed.cache,
+                outputMillis = if (existing.output == null && observed.output != null) observed.outputMillis else existing.outputMillis)
+            return copy(contributions = contributions.map { if (it.id == record.id) merged else it })
+        }
+        val contribution = observed
         val candidate = Context.from(record)
         val nextContext = if (candidate != null && (context == null || candidate.newerThan(context) || candidate.id == context.id)) candidate else context
         return copy(contributions = contributions.filterNot { it.id == record.id } + contribution, context = nextContext)

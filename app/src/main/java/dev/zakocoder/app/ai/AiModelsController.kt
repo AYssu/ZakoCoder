@@ -111,6 +111,7 @@ class AiModelsController(private val context: Context, private val store: AiConf
         }
         return context.getString(when {
         error is AiProbeUnsupported -> R.string.ai_models_no_tools
+        error is AiConfigException.KeyUnavailable -> R.string.ai_models_key_unavailable
         error is AiOriginChanged -> R.string.ai_models_origin_changed
         error is AiTransportException && error.kind == AiFailure.RequestConfiguration -> R.string.ai_protocol_parameters_invalid
         error is AiTransportException -> when (error.status) {

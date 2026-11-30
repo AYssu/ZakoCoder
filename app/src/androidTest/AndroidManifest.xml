@@ -7,6 +7,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="dev.zakocoder.app.TransferControlProvider"
+            android:authorities="${applicationId}.transfer-control" android:exported="true" />
+        <provider android:name="dev.zakocoder.app.TransferDocumentsProvider"
+            android:authorities="${applicationId}.transfer-documents" android:exported="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS" android:grantUriPermissions="true" />
         <!-- Test APK only: serves fixed test bytes, never application files. Removed with the test APK. -->
         <provider android:name="dev.zakocoder.app.ImportFixtureProvider"
             android:authorities="${applicationId}.import-fixture" android:exported="true" />

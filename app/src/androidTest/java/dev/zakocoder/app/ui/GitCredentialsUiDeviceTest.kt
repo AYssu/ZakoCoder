@@ -73,6 +73,18 @@ class GitCredentialsUiDeviceTest {
                 setField(R.string.git_credentials_username, "fixture-user")
                 setField(R.string.git_credentials_token, "fixture-clone-token-placeholder")
                 hideKeyboard(scenario)
+                setField(R.string.git_url, "https://other.example.invalid/team/mobile-game.git")
+                nodes { all ->
+                    assertEquals("", field(all, R.string.git_credentials_token).config[SemanticsProperties.EditableText].text)
+                    assertEquals("", field(all, R.string.git_credentials_username).config[SemanticsProperties.EditableText].text)
+                }
+                scrollTo(R.string.git_credentials_help)
+                capture(dark, "clone-origin-cleared")
+                setField(R.string.git_url, remote)
+                scrollTo(R.string.git_credentials_token)
+                setField(R.string.git_credentials_username, "fixture-user")
+                setField(R.string.git_credentials_token, "fixture-clone-token-placeholder")
+                hideKeyboard(scenario)
                 assertPlainTextField(R.string.git_credentials_token)
                 capture(dark, "clone-private")
                 focusField(R.string.git_credentials_token)

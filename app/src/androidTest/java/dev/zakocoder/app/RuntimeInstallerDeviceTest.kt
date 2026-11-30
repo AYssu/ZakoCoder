@@ -14,6 +14,33 @@ import java.util.UUID
 
 /** Uses an isolated private files/cache subtree; never replaces the user's installed environment. */
 class RuntimeInstallerDeviceTest {
+    @Test fun incompleteEnvironmentRepairPreservesExistingFilesEvenWhenReplacementFails() = runBlocking {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val temporary = File(base.cacheDir, "repair-check-${UUID.randomUUID()}")
+        val isolated = object : ContextWrapper(base) {
+            override fun getFilesDir() = File(temporary, "files").apply { mkdirs() }
+            override fun getCacheDir() = File(temporary, "cache").apply { mkdirs() }
+        }
+        try {
+            val runtime = LinuxRuntime(isolated)
+            withContext(Dispatchers.IO) {
+                runtime.root.mkdirs()
+                File(runtime.root, "preserve.txt").writeText("user environment data")
+            }
+            val corrupt = withContext(Dispatchers.IO) { File(temporary, "corrupt.tar.xz").apply { writeText("invalid fixture archive") } }
+            try {
+                runtime.install(AppSettings(), Uri.fromFile(corrupt)) {}
+                fail("Replacement checksum must fail")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: IllegalStateException) {}
+            withContext(Dispatchers.IO) {
+                assertFalse(runtime.isInstalled())
+                val preserved = runtime.root.parentFile!!.listFiles()!!.single { it.name.startsWith(runtime.root.name + ".incomplete-") }
+                assertEquals("user environment data", File(preserved, "preserve.txt").readText())
+            }
+        } finally { withContext(NonCancellable + Dispatchers.IO) { PrivateFiles.deleteTree(temporary) } }
+    }
+
     @Test fun rejectCorruptOfflineImageCancelAndRetryFreshInstall() = runBlocking {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val image = File(base.cacheDir, if (InstrumentationRegistry.getArguments().getString("nativeRuntimeImage") == "true")
@@ -54,6 +81,10 @@ class RuntimeInstallerDeviceTest {
                 val result = runtime.execute("set -e; test \"${'$'}(/bin/pwd)\" = /root; printf 'FRESH_INSTALL_OK\\n'", null, AppSettings())
                 assertEquals(result.output, 0, result.exitCode)
                 assertTrue(result.output, result.output.contains("FRESH_INSTALL_OK"))
+                repeat(5) {
+                    val quick = runtime.execute("exit 0", null, AppSettings(), timeoutMillis = 10000)
+                    assertEquals("Instant commands must not lose process identity before capture", 0, quick.exitCode)
+                }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { PrivateFiles.deleteTree(temporary) }
             }

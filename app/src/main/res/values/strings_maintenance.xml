@@ -1,0 +1,4 @@
+<resources>
+    <string name="project_export_limit">导出超过限制：单文件最多512 MiB，总计最多2 GiB。</string>
+    <string name="ai_models_key_unavailable">本机加密密钥不可用，原有模型配置已保留。请检查系统锁屏或备份恢复状态后重试；重新填写密钥不会恢复其他已加密配置。</string>
+</resources>
