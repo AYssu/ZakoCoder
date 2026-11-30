@@ -161,6 +161,10 @@ def open_workspace_files(device, project, *, from_utility=False):
     device.navigate('drawer_manage_workspaces', from_utility=from_utility)
     device.find(project)
     device.click('workspace_flow_open')
+    # The card's View conversation action now opens the assistant. Its workspace
+    # header is the explicit entry to files and restores an already-open editor.
+    device.find(device.labels['ai_new_conversation'], description_only=True)
+    device.click(project)
 
 
 def prepare_full_environment(device, edition, report):
@@ -278,7 +282,7 @@ def run(args):
         device.click('create', scroll=True)
         device.find(name, timeout=35)
         report['checks'].append('project-created-through-real-ui')
-        device.click('workspace_flow_open')
+        open_workspace_files(device, name)
         device.find('main.py')
         device.click('main.py')
         device.click('editor_content')

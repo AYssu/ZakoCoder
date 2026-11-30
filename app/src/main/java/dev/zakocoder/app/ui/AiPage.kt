@@ -182,7 +182,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                 }
             }
-            WorkbenchIconButton(onClick = { workbench.ai.conversation(); readingPaused = false; follow = true }, enabled = project != null && !state.active && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving && !state.historyError) { WorkbenchIcon(Glyph.Add, description = stringResource(R.string.ai_new_conversation)) }
+            WorkbenchIconButton(onClick = { workbench.newGeneralConversation(); readingPaused = false; follow = true }, enabled = !workbenchState.loading && !workbenchState.busy && !state.active && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving && !state.historyError) { WorkbenchIcon(Glyph.Add, description = stringResource(R.string.ai_new_conversation)) }
             Box {
                 WorkbenchIconButton(onClick = { more = true }) { WorkbenchIcon(Glyph.More, description = stringResource(R.string.ai_more)) }
                 WorkbenchActionMenu(expanded = more && pageInteractive, onDismissRequest = { more = false }, items = listOf(
@@ -331,10 +331,28 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         AiTaskQueuePanel(state.queuedMessages, state.active, enabled = !state.restoring && !state.historyError && !state.permissionsLoading && !state.permissionsSaving && state.questionContinuation == null,
             onCancel = workbench.ai::cancelQueued, onStart = { if (!workbench.ai.startQueued(it)) messageActionError = true })
         composerState.SaveableStateProvider("${state.projectId}:${state.conversationId}") {
-        var input by rememberSaveable { mutableStateOf("") }
+        val editor by rememberSaveable(stateSaver = ComposerDraft.Saver) { mutableStateOf(androidx.compose.foundation.text.input.TextFieldState()) }
+        val draft: ComposerDraft = remember(editor) { ComposerDraft(editor) }
+        var input: String by draft
+        val rejectedPastes = remember { kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+        DisposableEffect(rejectedPastes) { onDispose { rejectedPastes.close() } }
+        val inputTransformation = remember(editor, rejectedPastes) {
+            androidx.compose.foundation.text.input.InputTransformation {
+                if (length > 64000) {
+                    revertAllChanges()
+                    rejectedPastes.trySend(originalText.toString())
+                }
+            }
+        }
+        var pasteRejected by remember(input) { mutableStateOf(false) }
         var slashAction by rememberSaveable { mutableStateOf<AiSlashCommandId?>(null) }
         var slashArgument by remember { mutableStateOf("") }
-        var slashError by remember { mutableStateOf<Int?>(null) }
+        val draftError: ComposerDraftError = remember(editor) { ComposerDraftError(editor) }
+        var slashError: Int? by draftError
+        val onRejectedPaste by rememberUpdatedState<(String) -> Unit>({ previous -> if (input == previous) pasteRejected = true })
+        LaunchedEffect(rejectedPastes) {
+            for (previous in rejectedPastes) onRejectedPaste(previous)
+        }
         var explicitSkillPath by remember { mutableStateOf<String?>(null) }
         var explicitSkillTask by remember { mutableStateOf("") }
         val parsedInput = remember(input) { AiSlashCommands.parse(input) }
@@ -372,7 +390,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     if (id in setOf(AiSlashCommandId.New, AiSlashCommandId.Rename, AiSlashCommandId.Compact, AiSlashCommandId.Thinking, AiSlashCommandId.Export, AiSlashCommandId.Import, AiSlashCommandId.Recap) && commandBusy) {
                         slashError = R.string.ai_slash_busy; return
                     }
-                    if (id in setOf(AiSlashCommandId.New, AiSlashCommandId.Sessions, AiSlashCommandId.Rename, AiSlashCommandId.Compact, AiSlashCommandId.Permissions, AiSlashCommandId.Export, AiSlashCommandId.Import, AiSlashCommandId.Recap) && project == null) {
+                    if (id in setOf(AiSlashCommandId.Sessions, AiSlashCommandId.Rename, AiSlashCommandId.Compact, AiSlashCommandId.Permissions, AiSlashCommandId.Export, AiSlashCommandId.Import, AiSlashCommandId.Recap) && project == null) {
                         slashError = R.string.select_project_first; return
                     }
                     if (id in setOf(AiSlashCommandId.Thinking, AiSlashCommandId.Compact) && !state.configured) {
@@ -380,8 +398,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                     when (id) {
                         AiSlashCommandId.New -> {
-                            if (state.conversations.size >= 20) { slashError = R.string.ai_history_limit; return }
-                            workbench.ai.conversation()
+                            workbench.newGeneralConversation()
                         }
                         AiSlashCommandId.Sessions -> history = true
                         AiSlashCommandId.Model -> modelPicker = true
@@ -397,8 +414,8 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                 }
             }
         }
-        if (slashError != null) Text(stringResource(requireNotNull(slashError)), fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        slashError?.let { error -> Text(stringResource(error), fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         val skillDiscovery = slashAction == AiSlashCommandId.Skill || input.trimStart().startsWith("/skill", ignoreCase = true)
         LaunchedEffect(skillDiscovery) { if (skillDiscovery && !globalSkills.skillsInitialized) workbench.ai.refreshGlobalSkills() }
         AiSlashMenu(input, slashSkills, onChoose = { value ->
@@ -436,8 +453,15 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         }
         val outgoing = if (quotedMessage.isBlank()) input else stringResource(R.string.ai_quote_context, quotedTurn,
             stringResource(if (quotedUser) R.string.ai_quote_user else R.string.ai_quote_assistant), quotedMessage, input)
-        AiComposerDock(input, { if (it.length <= 16000 - (outgoing.length - input.length)) { input = it; slashError = null } },
-            focusDismissState = composerFocusDismiss, modifier = Modifier.padding(bottom = 4.dp),
+        if (pasteRejected) Text(stringResource(R.string.ai_input_paste_rejected, 64000),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        else if (outgoing.length > 16000) Text(stringResource(R.string.ai_input_too_long, outgoing.length, 16000),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        AiComposerDock(input, {
+            if (it.length <= 64000) { input = it; slashError = null; pasteRejected = false }
+            else pasteRejected = true
+        },
+            focusDismissState = composerFocusDismiss, editor = editor, inputTransformation = inputTransformation, modifier = Modifier.padding(bottom = 4.dp),
             inputEnabled = state.questionContinuation == null && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving,
             awaitingAnswer = state.questionContinuation != null,
             attachEnabled = project != null && !state.active && state.questionContinuation == null && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving,
@@ -546,11 +570,11 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     if (state.approval == null) inspecting?.let { review -> AiCodeReview(review, workbench.editor.languages) { inspecting = null } }
     if (choose) WorkbenchSheet(stringResource(R.string.select_project), { choose = false }) {
         val finish = LocalWorkbenchSheetAction.current
-        if (workbenchState.projects.isEmpty()) {
+        if (workbenchState.workspaces.isEmpty()) {
             Text(stringResource(R.string.ai_no_projects), style = MaterialTheme.typography.bodyMedium)
             WorkbenchPrimaryButton(onClick = { finish { onProjects() } }) { Text(stringResource(R.string.ai_select_project_first)) }
         }
-        workbenchState.projects.forEach { item -> WorkbenchTextButton(onClick = { if (workbench.openWorkspace(item.id)) finish {} else messageActionError = true }) { Text(item.name) } }
+        workbenchState.workspaces.forEach { item -> WorkbenchTextButton(onClick = { if (workbench.openWorkspace(item.id)) finish {} else messageActionError = true }) { Text(item.name) } }
     }
     state.approval?.let { approval ->
         fun currentApproval() = workbench.ai.state.value.let {
@@ -642,6 +666,9 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
         entry.originalInput + entry.inputReferences.filter { it.attachment == null }.takeIf { it.isNotEmpty() }
             ?.joinToString("\n\n", prefix = "\n\n") { it.render() }.orEmpty()
     } else entry.text
+    val userPreview = remember(visibleUserText) { AiTextPages.preview(visibleUserText) }
+    var userFullText by rememberSaveable(entry.id) { mutableStateOf(false) }
+    if (userFullText) AiFullText(visibleUserText) { userFullText = false }
     var wasLive by remember(entry.id) { mutableStateOf(responseStreaming) }
     var settled by remember(entry.id) { mutableStateOf(!responseStreaming) }
     LaunchedEffect(entry.text, responseStreaming) {
@@ -667,6 +694,11 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
                     }
                 } }
             }
+            if (userPreview.length < visibleUserText.length) {
+                Text(stringResource(R.string.ai_markdown_partial, userPreview.length, visibleUserText.length), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                WorkbenchTextButton(onClick = { onReadingInteraction(); userFullText = true }) { Text(stringResource(R.string.ai_full_text_open)) }
+            }
             // Sent image metadata remains attached to this user turn after restart.
             var actions by remember(entry.id) { mutableStateOf(false) }
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
@@ -675,7 +707,7 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
                 } else Surface(onClick = { actions = true }, shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
                     color = if (LocalWorkbenchDark.current) androidx.compose.ui.graphics.Color(0xFF1C2636) else androidx.compose.ui.graphics.Color(0xFFE9ECF2), modifier = Modifier.widthIn(max = minOf(maxWidth * .84f, 420.dp))) {
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        if (visibleUserText.isNotEmpty()) Text(visibleUserText, Modifier.padding(horizontal = 14.dp, vertical = 11.dp), fontSize = 12.sp, lineHeight = 18.sp)
+                        if (visibleUserText.isNotEmpty()) Text(userPreview, Modifier.padding(horizontal = 14.dp, vertical = 11.dp), fontSize = 12.sp, lineHeight = 18.sp)
                     }
                 }
                 MessageCopyPopup(expanded = actions, onDismiss = { actions = false },

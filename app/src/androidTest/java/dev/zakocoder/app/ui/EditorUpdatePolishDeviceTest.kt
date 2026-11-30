@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewRootForTest
@@ -65,11 +66,24 @@ class EditorUpdatePolishDeviceTest {
     private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }.orEmpty()
     private fun has(label: String) = nodes { all -> all.any { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() } }
     private fun click(label: String) {
-        await("action available: $label") { nodes { all -> all.any { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() } } }
-        nodes { all ->
-            var node: SemanticsNode? = all.last { text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-            while (node != null && !node.config.contains(SemanticsActions.OnClick)) node = node.parent
-            assertTrue(requireNotNull(node).config[SemanticsActions.OnClick].action?.invoke() == true)
+        fun visible(node: SemanticsNode) = node.boundsInWindow.width > 0f && node.boundsInWindow.height > 0f
+        fun enabled(node: SemanticsNode) = visible(node) && generateSequence(node) { it.parent }.none {
+            it.config.getOrNull(SemanticsProperties.Disabled) != null
+        }
+        fun action(node: SemanticsNode): (() -> Boolean)? {
+            if (!enabled(node)) return null
+            return node.config.getOrNull(SemanticsActions.OnClick)?.action ?: node.children.firstNotNullOfOrNull(::action)
+        }
+        await("Enabled action available: $label") {
+            nodes { all ->
+                val click = all.asReversed().asSequence().filter { visible(it) &&
+                    (text(it) == label || label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty())
+                }.firstNotNullOfOrNull { node -> action(node) ?: generateSequence(node.parent) { it.parent }
+                    .firstNotNullOfOrNull { parent -> if (enabled(parent)) parent.config.getOrNull(SemanticsActions.OnClick)?.action else null }
+                } ?: return@nodes false
+                assertTrue("Click accepted: $label", click())
+                true
+            }
         }
         instrumentation.waitForIdleSync()
     }
@@ -199,12 +213,13 @@ class EditorUpdatePolishDeviceTest {
                 for (dark in listOf(false, true)) {
                     instrumentation.runOnMainSync { controller.open(id, "main.py") }
                     await("main source loaded") { controller.state.value.path == "main.py" && !controller.state.value.loading }
+                    val previousEditor = editor(scenario)
                     scenario.onActivity { it.setContent { Theme(dark) {
                         val documentState by controller.state.collectAsState()
                         Text("EDITOR_FILES_PARENT")
                         if (documentState.projectId != null) CodeEditorPage(controller, fullScreen = true, onConversation = { conversations++ })
                     } } }
-                    await("native buffer mounted") { editor(scenario)?.text === controller.state.value.document?.content }
+                    await("native buffer mounted") { editor(scenario)?.let { it !== previousEditor && it.text === controller.state.value.document?.content } == true }
                     val view = requireNotNull(editor(scenario))
                     assertFalse("manual save is no longer a permanent button", has(context.getString(R.string.editor_save)))
                     instrumentation.runOnMainSync { view.setSelection(1, 1) }
@@ -221,6 +236,12 @@ class EditorUpdatePolishDeviceTest {
                     await("line lowercased") { view.text.getLineString(1) == "beta" }
                     click(context.getString(R.string.editor_file_actions)); click(context.getString(R.string.editor_delete_line))
                     await("whole line deleted") { view.text.toString() == "alpha\nlast\n" }
+                    // The prior theme intentionally scrolls this strip to its far end.
+                    // Preserve that product state, but reveal Undo before asking a user action.
+                    nodes { all ->
+                        val shortcuts = all.single { it.config.getOrNull(SemanticsProperties.TestTag) == "editor-shortcuts" }
+                        assertTrue(shortcuts.config[SemanticsActions.ScrollBy].action?.invoke(-10000f, 0f) == true)
+                    }
                     click(context.getString(R.string.editor_undo))
                     await("deletion undoable") { view.text.toString() == "alpha\nbeta\nlast\n" }
                     await("periodic autosave writes changed content") { source.readText() == "alpha\nbeta\nlast\n" && !controller.state.value.saving }
@@ -248,7 +269,7 @@ class EditorUpdatePolishDeviceTest {
                         try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
                     }
                     touch(android.view.MotionEvent.ACTION_DOWN, 0f, 0)
-                    for (step in 1..10) touch(android.view.MotionEvent.ACTION_MOVE, -step * 14f, step * 20L)
+                    for (step in 1..10) { Thread.sleep(20); touch(android.view.MotionEvent.ACTION_MOVE, -step * 14f, step * 20L) }
                     touch(android.view.MotionEvent.ACTION_UP, -140f, 220)
                     await("swipe opens workspace file panel") { has(context.getString(R.string.editor_workspace_files)) && has("helper.py") }
                     capture("editor-files-panel-${if (dark) "night" else "day"}")
@@ -338,13 +359,17 @@ class EditorUpdatePolishDeviceTest {
             scenario.onActivity { it.setContent { Theme(dark) {
                 CompositionLocalProvider(LocalUriHandler provides handler) {
                     val release = AppRelease("v0.1.5", notes, false, ReleaseAsset("app.apk", "", 12_000_000), ReleaseAsset("SHA256SUMS.txt", "", 100))
-                    UpdateContent(UpdateState(initialized = true, currentVersion = "0.1.4", phase = UpdatePhase.Available, release = release), { _, _ -> }, {}, {}, {}, {})
+                    // A compact phone must scroll the notes before activating their link.
+                    Box(Modifier.requiredHeight(400.dp)) {
+                        UpdateContent(UpdateState(initialized = true, currentVersion = "0.1.4", phase = UpdatePhase.Available, release = release), { _, _ -> }, {}, {}, {}, {})
+                    }
                 }
             } } }
             await("headings and lists rendered without Markdown delimiters") { has("本次更新") && has("修复连接失败") && has("查看说明") }
             assertFalse(has("## 本次更新"))
             assertTrue(has("功能")); assertTrue(has("快捷输入"))
             assertTrue(nodes { all -> all.any { text(it).contains("git status") } })
+            UpgradeUiHarness().reveal("查看说明")
             capture("updates-${if (dark) "night" else "day"}")
             val before = opened.size
             // Selectable Markdown exposes link actions on dedicated accessibility nodes;

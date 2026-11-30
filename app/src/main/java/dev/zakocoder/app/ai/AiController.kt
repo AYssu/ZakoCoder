@@ -780,6 +780,38 @@ class AiController(private val context: Context, root: (String) -> File, private
             false
         }
     }
+    /** Serialized transcript relocation. The destination loads its own tool policy. */
+    suspend fun moveConversation(source: String, id: String, destination: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        val current = mutable.value
+        if (source == destination || !conversationTransferReady(current) || current.questionContinuation != null) return@withContext false
+        val generation = ++sessionGeneration
+        mutable.update { it.copy(permissionsLoading = true) }
+        try {
+            withContext(NonCancellable) {
+                val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
+                    if (current.projectId == source && current.conversationId == id) history.save(source, current)
+                    history.move(source, id, destination)
+                    current.projectId?.let { history.load(it, current.conversationId.takeUnless { _ -> current.projectId == source && id == current.conversationId }) }
+                } }
+                threads.remove(source); threads.remove(destination)
+                draftImages.remove(source to id); draftReferences.remove(source to id)
+                unsavedAttachmentHistories.remove(source to id)
+                grants.clear(); toolGrants.clear(); decision = null
+                if (sessionGeneration == generation && mutable.value.projectId == current.projectId) {
+                    if (loaded != null) restore(loaded, current.policy)
+                    else mutable.update { it.copy(permissionsLoading = false) }
+                }
+                true
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (sessionGeneration == generation) mutable.update { it.copy(error = context.getString(R.string.ai_history_save_error)) }
+            false
+        } finally {
+            if (sessionGeneration == generation) mutable.update { it.copy(permissionsLoading = false) }
+        }
+    }
+
     suspend fun deleteProjectHistory(id: String) {
         if (mutable.value.projectId == id) sessionGeneration++
         historyMutex.withLock { withContext(Dispatchers.IO) { history.deleteProject(id); checkpoints.deleteProject(id) } }

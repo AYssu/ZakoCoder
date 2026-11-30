@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.zakocoder.app.R
 import dev.zakocoder.app.git.GitCredential
@@ -51,8 +50,8 @@ internal fun GitCloneSheet(enabled: Boolean, close: () -> Unit,
                 label = stringResource(R.string.git_credentials_username), singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), shape = RoundedCornerShape(12.dp))
             WorkbenchTextField(token, { if (it.length <= 8192) token = it }, modifier = Modifier.fillMaxWidth(), enabled = enabled,
-                label = stringResource(R.string.git_credentials_token), singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done), shape = RoundedCornerShape(12.dp))
+                label = stringResource(R.string.git_credentials_token), singleLine = true, visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done), shape = RoundedCornerShape(12.dp))
         }
         WorkbenchPrimaryButton(onClick = {
             val user = if (privateRepository) username else ""

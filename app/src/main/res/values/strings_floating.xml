@@ -1,0 +1,14 @@
+<resources>
+    <string name="floating_title">悬浮对话</string>
+    <string name="floating_short">AI</string>
+    <string name="floating_enabled">已开启，点击关闭；空闲时自动贴边</string>
+    <string name="floating_disabled">允许显示在其他应用上层后，本次运行可后台对话</string>
+    <string name="floating_failed">无法显示悬浮窗，请检查悬浮窗权限并重试</string>
+    <string name="floating_collapse">收起悬浮对话</string>
+    <string name="floating_close">关闭悬浮窗</string>
+    <string name="floating_preview_hint">显示最近消息预览；完整内容和工具确认请在应用查看。</string>
+    <string name="floating_attachment_hint">当前对话有附件或引用，请回到应用确认并发送。</string>
+    <string name="floating_input">继续当前对话</string>
+    <string name="floating_send_failed">未发送，草稿已保留。请检查对话、任务状态或 16000 字符上限后重试。</string>
+    <string name="floating_open_app">在应用查看</string>
+</resources>

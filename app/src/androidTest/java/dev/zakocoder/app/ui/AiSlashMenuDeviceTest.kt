@@ -395,10 +395,14 @@ class AiSlashMenuDeviceTest {
                     val previousConversation = wb.ai.state.value.conversationId
                     input("/new")
                     click(R.string.ai_send)
-                    await("new command creates a conversation in the same workspace") {
-                        wb.ai.state.value.conversationId != previousConversation && !wb.ai.state.value.permissionsLoading
+                    await("new command creates an ordinary application conversation") {
+                        val chat = wb.ai.state.value
+                        val general = wb.state.value.projects.singleOrNull { it.general }
+                        general != null && chat.projectId == general.id && chat.conversationId != previousConversation &&
+                            !chat.permissionsLoading && !wb.state.value.busy && chat.conversations.any { it.id == chat.conversationId }
                     }
-                    assertEquals(project.id, wb.ai.state.value.projectId)
+                    assertTrue(wb.state.value.projects.single { it.id == wb.ai.state.value.projectId }.general)
+                    assertEquals(project.id, wb.state.value.workspaces.single().id)
                     assertTrue(wb.ai.state.value.timeline.isEmpty())
                     assertEquals(0, fixture.server.requestCount)
                 }

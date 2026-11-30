@@ -387,7 +387,7 @@ class CapabilityChildWindowDeviceTest {
                         if (fromSettings) shown(R.string.capability_packages_settings_hint) && !shown(R.string.capability_device_shell_title)
                         else shown(R.string.conversation_search_title)
                     }
-                    assertTrue("No fixture workspace created", host.state.value.projects.isEmpty())
+                    assertTrue("No fixture workspace created", host.state.value.workspaces.isEmpty())
                     assertTrue("No AI task started", !host.ai.state.value.active)
                     assertTrue("No virtual display created", !host.virtualScreen.state.value.active)
                     assertTrue("No Root requested", !host.deviceAccess.state.value.rootGranted)

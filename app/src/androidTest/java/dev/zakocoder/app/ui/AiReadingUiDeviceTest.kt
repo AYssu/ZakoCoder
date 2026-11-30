@@ -54,7 +54,8 @@ class AiReadingUiDeviceTest {
         }
         return result.get()
     }
-    private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }.orEmpty()
+    private fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
+        ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("\n").orEmpty()
     private fun await(label: String, predicate: () -> Boolean) {
         val until = SystemClock.uptimeMillis() + 15000
         while (!predicate()) { check(SystemClock.uptimeMillis() < until) { label }; Thread.sleep(50) }
@@ -162,8 +163,8 @@ class AiReadingUiDeviceTest {
                 var header: SemanticsNode? = all.last { text(it) == context.getString(R.string.ai_options_headers_lines) }
                 while (header != null && !header.config.contains(SemanticsProperties.EditableText)) header = header.parent
                 val field = requireNotNull(header)
-                assertTrue("Masked header editor remains visible", field.boundsInWindow.height > 0)
-                assertTrue("Header values remain masked in both revisions", field.config.contains(SemanticsProperties.Password))
+                assertTrue("Header editor remains visible", field.boundsInWindow.height > 0)
+                assertFalse("Header values are readable while editing", field.config.contains(SemanticsProperties.Password))
                 if (InstrumentationRegistry.getArguments().getString("readingReviewStage") != "before") {
                     assertNotNull("Invalid header format is explained at its field", field.config.getOrNull(SemanticsProperties.Error))
                 }

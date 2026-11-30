@@ -34,7 +34,10 @@ internal fun ConversationEndFollower(state: LazyListState, conversation: Any?, e
                 val elapsed = ((now - previous) / 1_000_000f).coerceIn(0f, 32f)
                 previous = now
                 val delta = if (distance < .5f) distance else distance * (1f - exp(-elapsed / 80f))
-                state.scrollBy(delta)
+                // Before the final item is measured distanceToEnd is only an estimate.
+                // Bound movement so that estimate cannot jump across the entire real tail.
+                val maximumStep = (state.layoutInfo.viewportSize.height / 32f).coerceAtLeast(1f)
+                state.scrollBy(minOf(delta, maximumStep))
             }
         }
     }

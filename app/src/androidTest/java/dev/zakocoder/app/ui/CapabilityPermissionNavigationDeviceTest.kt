@@ -351,7 +351,7 @@ class CapabilityPermissionNavigationDeviceTest {
                         if (fromSettings) shown(R.string.capability_packages_settings_hint) && !shown(R.string.capability_device_shell_title)
                         else shown(R.string.conversation_search_title)
                     }
-                    assertTrue("No fixture workspace created", host.state.value.projects.isEmpty())
+                    assertTrue("No fixture workspace created", host.state.value.workspaces.isEmpty())
                     assertTrue("No model task started", !host.ai.state.value.active)
                 } finally { reference.recycle() }
             } catch (failure: Throwable) {

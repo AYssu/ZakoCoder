@@ -1,0 +1,5 @@
+<resources>
+    <string name="local_browser_create_folder">创建文件夹</string>
+    <string name="local_browser_folder_name">文件夹名称</string>
+    <string name="local_browser_create_failed">无法创建文件夹，请检查名称、目录权限或是否已存在同名项目。</string>
+</resources>

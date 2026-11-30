@@ -30,7 +30,10 @@ import kotlinx.coroutines.sync.withLock
     val tools: List<ToolCheck> = emptyList(), val bundleTools: List<ToolCheck> = emptyList(), val plans: List<DependencyPlan> = emptyList(),
     val plansProjectId: String? = null, val checkingPlans: Boolean = false, val plansError: Boolean = false,
     val settings: AppSettings = AppSettings(), val proxyDisplay: String = "", val sessions: List<TerminalItem> = emptyList(), val terminalRevision: Int = 0,
- ) { val project get() = projects.singleOrNull { it.id == selectedId } }
+ ) {
+    val project get() = projects.singleOrNull { it.id == selectedId }
+    val workspaces get() = projects.filterNot { it.general }
+}
 
 data class BackgroundConversationNavigation(val projectId: String, val conversationId: String,
     val requestId: String = java.util.UUID.randomUUID().toString())
@@ -217,6 +220,34 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         finishScreenTestTask = { id, lease -> screenTests.finishTask(id, lease) }, stopScreenTest = { screenTests.stop() },
         shareScreenTestImages = { id -> screenTests.state.value.let { it.projectId == id && it.shareScreenshots } }, proxy = { settingsRepository.proxyForRuntime() },
         canStartTask = { !mutable.value.loading && !mutable.value.busy && !git.state.value.busy && !projectTasksActive() })
+    val floating = dev.zakocoder.app.floating.FloatingConversation(context, { releaseService() }) { controller ->
+        dev.zakocoder.app.ui.FloatingConversationPanel(this, controller)
+    }
+    fun setFloatingConversation(enabled: Boolean): Boolean {
+        if (!enabled) { floating.close(); releaseService(); return true }
+        if (!floating.enable()) return false
+        return try {
+            service()
+            foregroundService?.let(floating::attach)
+            floating.state.value.enabled
+        } catch (_: RuntimeException) { floating.close(); releaseService(); false }
+    }
+    fun openFloatingConversationInApp() {
+        val current = ai.state.value
+        try { dev.zakocoder.app.settings.BackgroundTaskNotifications.openIntent(context, current.projectId, current.conversationId).send() }
+        catch (_: android.app.PendingIntent.CanceledException) { }
+    }
+    fun sendFloatingConversation(project: String?, conversation: String, text: String): Boolean {
+        val current = ai.state.value
+        if (!floating.state.value.enabled || current.projectId != project || current.conversationId != conversation ||
+            current.active || current.questionContinuation != null || current.pendingImages.isNotEmpty() || current.references.isNotEmpty() ||
+            mutable.value.busy || mutable.value.loading) return false
+        return ai.send(text)
+    }
+    fun stopFloatingConversation(project: String?, conversation: String) {
+        val current = ai.state.value
+        if (floating.state.value.enabled && current.projectId == project && current.conversationId == conversation) ai.stop()
+    }
     private fun deviceCapabilitySnapshot(id: String): Map<dev.zakocoder.app.capabilities.CapabilityPackage, String> {
         val access = deviceAccess.state.value
         return capabilityPackages.snapshot(id).mapNotNull { (kind, token) ->
@@ -500,12 +531,14 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         mutable.update { it.copy(backgroundServiceRunning = true, backgroundServiceError = false) }
         service.updateAssistant(AiBackgroundTask.from(ai.state.value))
         service.setTaskActive(taskNeedsCpu())
+        if (floating.state.value.enabled) floating.attach(service)
         releaseService()
     }
     fun serviceDestroyed(service: DevelopmentService) {
         if (foregroundService === service) {
             foregroundService = null
             serviceRequested = false
+            floating.close()
             val interrupted = serviceNeeded()
             serviceRecoveryDeferred = interrupted
             backgroundEvent(BackgroundTaskEvent.ServiceDestroyedUnexpectedly, AiBackgroundTask.from(ai.state.value))
@@ -518,7 +551,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     }
     private fun screenTestActive() = screenTests.state.value.let { it.active || it.busy }
     private fun taskNeedsCpu() = mutable.value.busy || git.state.value.busy || projectTasksActive() || AiBackgroundTask.from(ai.state.value).needsCpu || screenTests.state.value.busy
-    private fun serviceNeeded() = screenTestActive() || mutable.value.busy || git.state.value.busy ||
+    private fun serviceNeeded() = floating.state.value.enabled || screenTestActive() || mutable.value.busy || git.state.value.busy ||
         mcp.state.value.running || projectTasksActive() || aiActive() || terminal.sessions.any { it.session.isRunning }
     private fun releaseService() {
         foregroundService?.setTaskActive(taskNeedsCpu())
@@ -619,6 +652,47 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
             }
         }
     }
+    /** A private chat work directory is an internal owner, never a user workspace card. */
+    suspend fun generalConversationProject(): String? = withContext(Dispatchers.Main.immediate) {
+        val current = mutable.value
+        if (current.loading || current.busy || projectTasksActive() || git.state.value.busy) return@withContext null
+        current.projects.singleOrNull { it.general }?.let { return@withContext it.id }
+        val assistant = ai.state.value
+        if (assistant.active || assistant.restoring || assistant.permissionsLoading || assistant.permissionsSaving) return@withContext null
+        mutable.update { it.copy(busy = true) }
+        try {
+            withContext(NonCancellable) {
+                val project = withContext(Dispatchers.IO) { projects.create(context.getString(R.string.general_conversations)).copy(general = true) }
+                persist(mutable.value.projects + project, mutable.value.selectedId)
+                project.id
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            mutable.update { it.copy(message = context.getString(R.string.drawer_open_failed), messageIsError = true) }
+            null
+        } finally { mutable.update { it.copy(busy = false) } }
+    }
+
+    fun newGeneralConversation() {
+        scope.launch {
+            val id = generalConversationProject() ?: return@launch
+            if (!openWorkspace(id)) return@launch
+            val ready = withTimeoutOrNull(20000) {
+                kotlinx.coroutines.flow.combine(state, ai.state) { app, chat -> !app.busy && app.selectedId == id && chat.projectId == id && !chat.permissionsLoading && !chat.restoring }.first { it }
+            } ?: return@launch
+            if (ready) ai.conversation()
+        }
+    }
+
+    suspend fun moveConversation(source: String, conversation: String, destination: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        val current = mutable.value
+        if (current.loading || current.busy || projectTasksActive() || git.state.value.busy || source == destination ||
+            current.projects.none { it.id == source } || current.projects.none { it.id == destination }) return@withContext false
+        mutable.update { it.copy(busy = true) }
+        try { ai.moveConversation(source, conversation, destination) }
+        finally { mutable.update { it.copy(busy = false) } }
+    }
+
     fun select(id: String) = run(R.string.select_project) { persist(mutable.value.projects, id) }
 
     /**
@@ -890,7 +964,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         terminal.create(project.id, project.name, prepared)
     }
     fun closeTerminal(id: String) { scope.launch { terminal.close(id); releaseService() } }
-    fun stopAll() { browser.stop(); ssh.stop(); screenTests.stop(); deviceAccess.stop(); virtualScreen.stop(); git.stop(); projectTasks.stop(); ai.stop(); mcp.closeAll(); scope.launch { toolCheckPending = false; operation?.cancelAndJoin(); toolCheckPending = false; toolCheckJob?.cancelAndJoin(); terminal.closeAll(); releaseService() } }
+    fun stopAll() { floating.close(); browser.stop(); ssh.stop(); screenTests.stop(); deviceAccess.stop(); virtualScreen.stop(); git.stop(); projectTasks.stop(); ai.stop(); mcp.closeAll(); scope.launch { toolCheckPending = false; operation?.cancelAndJoin(); toolCheckPending = false; toolCheckJob?.cancelAndJoin(); terminal.closeAll(); releaseService() } }
     fun referenceAi(projectId: String, reference: dev.zakocoder.app.ai.AiReference): Boolean {
         val accepted = ai.referenceProject(projectId, reference)
         if (!accepted) mutable.update { it.copy(message = ai.state.value.error.ifBlank { context.getString(R.string.ai_reference_error) }, messageIsError = true) }

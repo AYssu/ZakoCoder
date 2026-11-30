@@ -29,7 +29,7 @@ import dev.zakocoder.app.ui.theme.Type
 internal fun TerminalLibraryPage(workbench: Workbench, state: WorkbenchState, onOpen: (String) -> Unit, onEnvironment: () -> Unit, onProjects: () -> Unit) {
     var creating by remember { mutableStateOf(false) }
     val previews by workbench.terminal.previews.collectAsStateWithLifecycle()
-    val canCreate = state.installed && state.projects.isNotEmpty() && !state.busy && state.sessions.size < 4
+    val canCreate = state.installed && state.workspaces.isNotEmpty() && !state.busy && state.sessions.size < 4
     val groups = state.sessions.groupBy { it.projectId }.entries.sortedBy { if (it.key == state.selectedId) 0 else 1 }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         PageHeading(stringResource(R.string.nav_terminal)) {
@@ -54,12 +54,12 @@ internal fun TerminalLibraryPage(workbench: Workbench, state: WorkbenchState, on
                         WorkbenchPrimaryButton(modifier = Modifier.fillMaxWidth(), enabled = !state.busy, onClick = {
                             when {
                                 !state.installed -> onEnvironment()
-                                state.projects.isEmpty() -> onProjects()
+                                state.workspaces.isEmpty() -> onProjects()
                                 else -> creating = true
                             }
                         }) { Text(stringResource(when {
                             !state.installed -> R.string.install_runtime
-                            state.projects.isEmpty() -> R.string.drawer_manage_workspaces
+                            state.workspaces.isEmpty() -> R.string.drawer_manage_workspaces
                             else -> R.string.new_terminal
                         })) }
                     }
@@ -128,7 +128,7 @@ internal fun terminalStatusLabel(item: TerminalItem): String = stringResource(wh
 
 @Composable
 internal fun NewTerminalSheet(workbench: Workbench, state: WorkbenchState, onDismiss: () -> Unit) {
-    var projectId by remember(state.selectedId) { mutableStateOf(state.selectedId ?: state.projects.firstOrNull()?.id) }
+    var projectId by remember(state.selectedId) { mutableStateOf(state.workspaces.firstOrNull { it.id == state.selectedId }?.id ?: state.workspaces.firstOrNull()?.id) }
     val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .85f }
     WorkbenchPanelSheet(onDismiss = onDismiss) { requestDismiss ->
         Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
@@ -140,7 +140,7 @@ internal fun NewTerminalSheet(workbench: Workbench, state: WorkbenchState, onDis
                 style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.projects.forEach { project ->
+                state.workspaces.forEach { project ->
                     SelectablePanel(projectId == project.id, { projectId = project.id }) {
                         IconTile(Glyph.Projects, Modifier.size(34.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -157,7 +157,7 @@ internal fun NewTerminalSheet(workbench: Workbench, state: WorkbenchState, onDis
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.terminal_shell_help), style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 WorkbenchPrimaryButton(onClick = { onDismiss(); workbench.startTerminal(projectId) }, modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.busy && state.installed && state.sessions.size < 4 && state.projects.any { it.id == projectId }) {
+                    enabled = !state.busy && state.installed && state.sessions.size < 4 && state.workspaces.any { it.id == projectId }) {
                     Text(stringResource(R.string.create_terminal))
                 }
             }

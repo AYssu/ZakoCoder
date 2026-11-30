@@ -39,8 +39,6 @@
     <string name="ssh_package_trust">确认指纹并继续</string>
     <string name="ssh_package_forget_host">清除已信任指纹</string>
     <string name="ssh_package_fingerprint_changed">主机指纹与已信任记录不同。请核实服务器是否更换，不要直接继续。</string>
-    <string name="ssh_package_show_secret">显示凭据</string>
-    <string name="ssh_package_hide_secret">隐藏凭据</string>
     <string name="ssh_package_invalid">请填写主机、用户名、远程绝对路径及 1–65535 范围内的端口。</string>
     <string name="ssh_license_title">SSH 客户端许可证</string>
     <string name="ssh_license_entry">查看 JSch 开源许可证</string>

@@ -14,7 +14,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 
- data class Project(val id: String, val name: String, val kinds: Set<ProjectKind>)
+ data class Project(val id: String, val name: String, val kinds: Set<ProjectKind>, val general: Boolean = false)
  data class ProjectFile(val name: String, val relative: String, val directory: Boolean, val sizeBytes: Long = 0, val modifiedAt: Long = 0)
 
 /** All methods that touch documents or disk are called by the controller on Dispatchers.IO. */
@@ -39,8 +39,9 @@ class ProjectRepository(private val context: Context, val base: File) {
             val id = item.getString("id")
             require(UUID.fromString(id).toString() == id)
             val kinds = item.getJSONArray("kinds")
-            Project(id, item.getString("name"), (0 until kinds.length()).map { ProjectKind.valueOf(kinds.getString(it)) }.toSet())
+            Project(id, item.getString("name"), (0 until kinds.length()).map { ProjectKind.valueOf(kinds.getString(it)) }.toSet(), item.optBoolean("general", false))
         }
+        require(loaded.count { it.general } <= 1)
         // Reconcile only after a complete successful parse. A failed registry read must not detach anything.
         reconcileBindings(loaded.map { it.id }.toSet())
         return loaded.filter { isBound(it.id) || File(base, it.id).isDirectory }
@@ -52,7 +53,7 @@ class ProjectRepository(private val context: Context, val base: File) {
     fun save(projects: List<Project>) {
         val json = JSONObject().put("schemaVersion", 1).put("projects", JSONArray().apply {
             projects.forEach { project -> put(JSONObject().put("id", project.id).put("name", project.name)
-                .put("kinds", JSONArray(project.kinds.map { it.name }))) }
+                .put("kinds", JSONArray(project.kinds.map { it.name })).put("general", project.general)) }
         })
         val stream = registry.startWrite()
         try { stream.write(json.toString().toByteArray()); registry.finishWrite(stream) }

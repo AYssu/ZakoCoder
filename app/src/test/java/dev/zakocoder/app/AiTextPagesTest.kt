@@ -21,6 +21,19 @@ class AiTextPagesTest {
         assertTrue(text.substring(ranges.last()).endsWith("TAIL_SENTINEL"))
     }
 
+    @Test fun inlinePreviewBoundsCompositionButFullReaderRemainsLossless() {
+        for (source in listOf("字".repeat(64000), "row\n".repeat(4000), "row\r\n".repeat(4000), "\r".repeat(4000))) {
+            val preview = AiTextPages.preview(source)
+            assertTrue(source.startsWith(preview))
+            assertTrue(preview.length <= 8000)
+            assertTrue(preview.lineSequence().count() <= 121)
+            assertTrue(preview.length < source.length)
+            assertEquals(source, AiTextPages.ranges(source).joinToString("") { source.substring(it) })
+        }
+        assertEquals("x".repeat(7999), AiTextPages.preview("x".repeat(7999) + "😀tail"))
+        assertEquals("short", AiTextPages.preview("short"))
+    }
+
     @Test fun shortEmptyAndNewlineHeavyResponsesStayBounded() {
         assertEquals(emptyList<IntRange>(), AiTextPages.ranges(""))
         assertEquals(listOf(0..4), AiTextPages.ranges("short"))

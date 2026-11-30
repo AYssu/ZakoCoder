@@ -67,7 +67,7 @@ class McpCredentialsUiDeviceTest {
                 show(initial)
                 field(R.string.mcp_bearer_token, "fixture-only-token")
                 nodes { all ->
-                    assertTrue("Bearer draft remains a password field", fieldNode(all,
+                    assertFalse("Bearer draft is readable while editing", fieldNode(all,
                         context.getString(R.string.mcp_bearer_token)).config.contains(SemanticsProperties.Password))
                 }
                 capture("mcp-bearer-${if (dark) "night" else "day"}")

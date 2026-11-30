@@ -118,6 +118,7 @@ class WorkspaceNavigationDeviceTest {
             val host = main { Workbench(isolated, aiHistory = history) }.also { workbench = it }
             await("Isolated workbench did not load") { !host.state.value.loading }
             var selectedProject by mutableStateOf(projects.first())
+            var libraryMode by mutableStateOf(false)
             var addMode by mutableStateOf(false)
             var addRevision by mutableIntStateOf(0)
             val navigations = AtomicInteger()
@@ -142,7 +143,7 @@ class WorkspaceNavigationDeviceTest {
                                             onImport = { imports.incrementAndGet() }, onCreate = { creates.incrementAndGet() },
                                             onClone = { clones.incrementAndGet() }, onBind = { bindings.incrementAndGet() })
                                     } else ProjectLibraryPage(host, state, openedId = null, onOpened = {}, onEnvironment = {}, onTerminal = {},
-                                        onAi = { navigations.incrementAndGet() }, workspaceId = selectedProject.id)
+                                        onAi = { navigations.incrementAndGet() }, workspaceId = if (libraryMode) null else selectedProject.id)
                                 }
                             }
                         }
@@ -175,7 +176,24 @@ class WorkspaceNavigationDeviceTest {
                     assertEquals(0, creates.get())
                     assertEquals(0, clones.get())
                     await("Local action closes the mode panel") { !shown(base.getString(R.string.mobile_import_source)) }
-                    main { addMode = false }
+                    main { addMode = false; libraryMode = true }
+                    await("Workspace library missing") { shown("Workspace Alpha") }
+                    val beforeOpen = navigations.get()
+                    click("Workspace Alpha")
+                    await("View conversation must invoke the AI navigation callback") { navigations.get() == beforeOpen + 1 }
+                    nodes { all ->
+                        val target = all.last { label(it) == "Workspace Alpha" }
+                        val action = generateSequence(target) { it.parent }.firstNotNullOf {
+                            it.config.getOrNull(SemanticsActions.OnLongClick)?.action
+                        }
+                        assertTrue("Long press opens workspace management", action())
+                    }
+                    await("Long press management menu missing") { shown(base.getString(R.string.remove_project)) }
+                    capture(dark, "workspace-actions")
+                    val beforeMenuOpen = navigations.get()
+                    click(base.getString(R.string.workspace_flow_open))
+                    await("View conversation menu must invoke AI navigation") { navigations.get() == beforeMenuOpen + 1 }
+                    main { libraryMode = false }
                 }
             }
         } finally {

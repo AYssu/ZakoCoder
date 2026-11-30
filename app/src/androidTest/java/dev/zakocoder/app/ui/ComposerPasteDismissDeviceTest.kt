@@ -12,6 +12,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -88,11 +90,11 @@ class ComposerPasteDismissDeviceTest {
     private fun press(point: androidx.compose.ui.geometry.Offset, long: Boolean = false) {
         val start = SystemClock.uptimeMillis()
         MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, point.x, point.y, 0).also {
-            try { instrumentation.sendPointerSync(it) } finally { it.recycle() }
+            try { it.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; assertTrue(instrumentation.uiAutomation.injectInputEvent(it, true)) } finally { it.recycle() }
         }
         if (long) Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
         MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, point.x, point.y, 0).also {
-            try { instrumentation.sendPointerSync(it) } finally { it.recycle() }
+            try { it.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; assertTrue(instrumentation.uiAutomation.injectInputEvent(it, true)) } finally { it.recycle() }
         }
         instrumentation.waitForIdleSync()
     }
@@ -124,7 +126,7 @@ class ComposerPasteDismissDeviceTest {
     }
 
     @Test(timeout = 120_000) fun nativePasteDismissesOutsideAndStillPastesInBothThemes() {
-        val draft = mutableStateOf("")
+        val draft = TextFieldState()
         val dark = mutableStateOf(false)
         val outsideClicks = AtomicInteger()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -136,8 +138,8 @@ class ComposerPasteDismissDeviceTest {
                             WorkbenchTextButton(onClick = { outsideClicks.incrementAndGet() },
                                 modifier = Modifier.testTag("paste-outside-button")) { Text("Outside action fixture") }
                             Box(Modifier.weight(1f).fillMaxWidth().testTag("paste-outside-space"))
-                            AiComposerDock(draft.value, { draft.value = it }, true, false, true, false, true,
-                                {}, {}, focusDismissState = dismiss, configuration = { Spacer(Modifier.weight(1f)) })
+                            AiComposerDock(draft.text.toString(), {}, true, false, true, false, true,
+                                {}, {}, focusDismissState = dismiss, editor = draft, configuration = { Spacer(Modifier.weight(1f)) })
                         }
                     }
                 }
@@ -146,12 +148,26 @@ class ComposerPasteDismissDeviceTest {
             for (theme in listOf(false, true)) {
                 main {
                     dark.value = theme
-                    draft.value = ""
+                    draft.setTextAndPlaceCursorAtEnd("")
                     context.getSystemService(ClipboardManager::class.java)
                         .setPrimaryClip(ClipData.newPlainText("", "PasteFixture"))
                 }
                 fun openPaste() {
-                    press(field().boundsInWindow.center)
+                    // The preceding outside action hides the IME asynchronously. Wait for
+                    // that resize, then for the new focus/IME before computing a long press.
+                    Thread.sleep(400)
+                    nodes { all ->
+                        val editor = all.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                        assertTrue(editor.config[SemanticsActions.RequestFocus].action!!.invoke())
+                    }
+                    await("Composer regains focus") { focused() }
+                    await("Keyboard visible after focus") { main {
+                        WindowInspector.getGlobalWindowViews().any {
+                            androidx.core.view.ViewCompat.getRootWindowInsets(it)
+                                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+                        }
+                    } }
+                    Thread.sleep(350)
                     press(field().boundsInWindow.center, long = true)
                     await("Native Paste toolbar visible") { nativePaste() != null }
                     assertTrue("Composer owns focus before outside touch", focused())
@@ -160,7 +176,7 @@ class ComposerPasteDismissDeviceTest {
                 capture(theme, "open")
                 press(nodes { all -> all.first { it.config.getOrNull(SemanticsProperties.TestTag) == "paste-outside-space" }.boundsInWindow.center })
                 await("Whitespace tap dismisses Paste and composer focus") { !focused() && nativePaste() == null }
-                assertEquals("Outside tap retains draft", "", draft.value)
+                assertEquals("Outside tap retains draft", "", draft.text.toString())
                 capture(theme, "dismissed")
 
                 openPaste()
@@ -172,7 +188,7 @@ class ComposerPasteDismissDeviceTest {
 
                 openPaste()
                 assertTrue("Native Paste stays operational", requireNotNull(nativePaste()).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                await("Native Paste inserts clipboard text") { draft.value == "PasteFixture" }
+                await("Native Paste inserts clipboard text") { draft.text.toString() == "PasteFixture" }
                 capture(theme, "pasted")
             }
         }

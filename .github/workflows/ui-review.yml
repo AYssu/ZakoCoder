@@ -5,6 +5,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'app/src/main/java/dev/zakocoder/app/ui/**'
+      - 'app/src/main/java/dev/zakocoder/app/floating/**'
       - 'app/src/androidTest/java/dev/zakocoder/app/ui/**'
       - '.github/workflows/ui-review.yml'
 
@@ -69,6 +70,8 @@ jobs:
           set -euo pipefail
           adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
           adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb -s emulator-5554 shell appops set dev.zakocoder.app.runtimecheck MANAGE_EXTERNAL_STORAGE allow
+          adb -s emulator-5554 shell appops set dev.zakocoder.app.runtimecheck SYSTEM_ALERT_WINDOW allow
           adb -s emulator-5554 shell cmd uimode night no
           adb -s emulator-5554 shell am start -W -n dev.zakocoder.app.runtimecheck/dev.zakocoder.app.MainActivity
           classes='dev.zakocoder.app.ui.AppNavigationDeviceTest,dev.zakocoder.app.ui.RouteReturnDeviceTest,dev.zakocoder.app.ui.AiPresentationDeviceTest,dev.zakocoder.app.ui.LiveToolTransitionDeviceTest,dev.zakocoder.app.ui.ConversationEndFollowerDeviceTest,dev.zakocoder.app.ui.ArrivalTextDeviceTest,dev.zakocoder.app.ui.AiMessageStreamingDeviceTest,dev.zakocoder.app.ui.AiReadingBehaviorDeviceTest,dev.zakocoder.app.ui.AiSlashMenuDeviceTest,dev.zakocoder.app.ui.AiTurnUsageFooterDeviceTest,dev.zakocoder.app.ui.AiComposerUsageUiDeviceTest,dev.zakocoder.app.ui.AiPermissionModesUiDeviceTest,dev.zakocoder.app.ui.ModelBackPreviewDeviceTest,dev.zakocoder.app.ui.OnboardingNavigationDeviceTest,dev.zakocoder.app.ui.CommunityAboutDeviceTest,dev.zakocoder.app.AiConversationTransferDeviceTest,dev.zakocoder.app.ui.AiConversationTransferUiDeviceTest,dev.zakocoder.app.ui.EditorUpdatePolishDeviceTest,dev.zakocoder.app.ui.ModalExitDeviceTest,dev.zakocoder.app.ui.TerminalLayoutDeviceTest,dev.zakocoder.app.AiModelChoicesDeviceTest,dev.zakocoder.app.ui.DeviceRootUiDeviceTest,dev.zakocoder.app.ScreenTestUiDeviceTest,dev.zakocoder.app.ui.ExternalProxyUiDeviceTest,dev.zakocoder.app.ui.CapabilitySelectionDeviceTest,dev.zakocoder.app.ui.WorkbenchThemeDeviceTest,dev.zakocoder.app.TerminalClipboardDeviceTest'
@@ -93,6 +96,13 @@ jobs:
               adb -s emulator-5554 shell am force-stop dev.zakocoder.app.runtimecheck
             fi
           done
+      - name: Verify reported conversation and overlay regressions
+        if: ${{ !cancelled() && (steps.core-ui.outcome == 'success' || steps.core-ui.outcome == 'failure') }}
+        run: |
+          set -euo pipefail
+          classes='dev.zakocoder.app.AiConversationDeleteDeviceTest,dev.zakocoder.app.AiProviderTransportDeviceTest,dev.zakocoder.app.AiResponsesTransportDeviceTest,dev.zakocoder.app.DeepSeekTransportDeviceTest,dev.zakocoder.app.ui.WorkspaceNavigationDeviceTest,dev.zakocoder.app.ui.ConversationDrawerDeleteUiDeviceTest,dev.zakocoder.app.ui.GeneralConversationDeviceTest,dev.zakocoder.app.ui.LocalFolderUiDeviceTest,dev.zakocoder.app.ui.GitCredentialsUiDeviceTest,dev.zakocoder.app.McpCredentialsUiDeviceTest,dev.zakocoder.app.ui.CrashReportsUiDeviceTest,dev.zakocoder.app.ui.AiInputLimitUiDeviceTest,dev.zakocoder.app.ui.ComposerDraftRestorationDeviceTest,dev.zakocoder.app.ui.ComposerSelectionScrollDeviceTest,dev.zakocoder.app.ui.AiDenseTranscriptDeviceTest,dev.zakocoder.app.ui.FloatingConversationDeviceTest,dev.zakocoder.app.AiModelSwitchDeviceTest,dev.zakocoder.app.AiLazyCheckpointDeviceTest,dev.zakocoder.app.AiAgentOptimizationDeviceTest#readOnlyBudgetResumeCannotAcquireWriteAccessAfterReload'
+          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/feedback-regressions.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/feedback-regressions.txt
       - name: Collect screenshots and stop emulator
         if: always()
         run: |

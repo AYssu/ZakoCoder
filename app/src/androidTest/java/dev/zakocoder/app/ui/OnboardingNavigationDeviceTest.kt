@@ -387,7 +387,10 @@ class OnboardingNavigationDeviceTest {
         // their 20dp outer padding. A uniform WorkbenchEntrance backdrop cannot pass this.
         for (dp in 25..29 step 2) {
             val x = (density * dp).toInt().coerceIn(0, actual.width - 1)
-            for (y in actual.height / 4 until actual.height * 4 / 5 step 11) {
+            // On narrower/high-density phones one tall application card can fill
+            // the entire middle band. Include the content heading and card boundaries
+            // as well, while still excluding system bars and navigation controls.
+            for (y in actual.height / 10 until actual.height * 9 / 10 step 11) {
                 val expected = reference.getPixel(x, y)
                 colors += expected
                 total++
