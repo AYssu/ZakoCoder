@@ -21,6 +21,8 @@ data class AiModelProbeProgress(
     val argumentChars: Int = 0,
     val preview: String = "",
     val truncated: Boolean = false,
+    val responseBody: String = "",
+    val responseTruncated: Boolean = false,
     val diagnostic: String = "",
     val failure: AiFailure? = null,
 ) {
