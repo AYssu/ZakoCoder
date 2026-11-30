@@ -224,6 +224,23 @@ class CapabilityPermissionNavigationDeviceTest {
         assertTrue("Gesture must expose the actual capability background ($equal/$total match)", equal >= total * .95)
     }
 
+    private fun captureParentEdge(reference: Bitmap, dark: Boolean, route: String, name: String) {
+        // Compose bounds may already report progress while SurfaceFlinger still exposes the
+        // previous child frame. Hold this controlled gesture and await the composited parent;
+        // keep the original 95% pixel equality requirement and save the last failed frame.
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        while (true) {
+            val actual = capture(dark, route, name)
+            try {
+                assertParentEdge(reference, actual)
+                return
+            } catch (failure: AssertionError) {
+                if (SystemClock.uptimeMillis() >= deadline) throw failure
+            } finally { actual.recycle() }
+            Thread.sleep(50)
+        }
+    }
+
     private fun isolated(block: (Workbench) -> Unit) = runBlocking {
         warmDeviceActivity()
         val token = "capability-navigation-${UUID.randomUUID()}"
@@ -322,9 +339,8 @@ class CapabilityPermissionNavigationDeviceTest {
                             stage = "progress-$attempt"
                             progress(back)
                             assertTrue("Permission page tracks the in-progress gesture", left(R.string.device_mode_basic) > restingLeft + 12f)
-                            capture(dark, route, "progress-$attempt").let { actual ->
-                                try { assertParentEdge(reference, actual) } finally { actual.recycle() }
-                            }
+                            captureParentEdge(reference, dark, route, "progress-$attempt")
+                            assertTrue("Composited gesture still retains the permission child", left(R.string.device_mode_basic) > restingLeft + 12f)
                             back.cancelled()
                             settle()
                             assertTrue("Cancelled gesture preserves the permission page", shown(R.string.device_mode_basic))
@@ -339,9 +355,7 @@ class CapabilityPermissionNavigationDeviceTest {
                             }
                             settle()
                             assertEquals("Child Back restores its original window stack", initialWindows, windowCount())
-                            capture(dark, route, "restored-$attempt").let { actual ->
-                                try { assertParentEdge(reference, actual) } finally { actual.recycle() }
-                            }
+                            captureParentEdge(reference, dark, route, "restored-$attempt")
                             assertEquals(Lifecycle.State.RESUMED, scenario.state)
                         }
                     }
