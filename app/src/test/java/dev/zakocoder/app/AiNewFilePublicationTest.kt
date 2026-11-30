@@ -17,11 +17,20 @@ class AiNewFilePublicationTest {
         assertEquals("external bytes", target.readText())
         assertEquals("new bytes", source.readText())
     }
-    @Test fun publicationExposesCompleteBytesAndSurvivesTemporaryCleanup() {
+    @Test fun completedCopySurvivesTemporaryCleanup() {
         val source = temporary.newFile("staged").apply { writeText("complete bytes") }
         val target = source.parentFile.resolve("target")
         publishNewAiFile(source.toPath(), target.toPath())
         Files.delete(source.toPath())
         assertEquals("complete bytes", target.readText())
+    }
+    @Test fun existingSymlinkCannotRedirectTheWrite() {
+        val source = temporary.newFile("staged").apply { writeText("new bytes") }
+        val external = temporary.newFile("external").apply { writeText("external bytes") }
+        val target = source.parentFile.resolve("symlink")
+        Files.createSymbolicLink(target.toPath(), external.toPath())
+        assertThrows(FileAlreadyExistsException::class.java) { publishNewAiFile(source.toPath(), target.toPath()) }
+        assertTrue(Files.isSymbolicLink(target.toPath()))
+        assertEquals("external bytes", external.readText())
     }
 }

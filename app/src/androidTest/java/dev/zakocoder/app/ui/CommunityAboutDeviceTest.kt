@@ -135,7 +135,15 @@ class CommunityAboutDeviceTest {
     private fun hasClickAction(text: String) = nodes { clickableNode(it, text) != null }
 
     private fun click(text: String) {
-        await("Visible and actionable: $text") { shown(text) && hasClickAction(text) }
+        await("Visible and actionable: $text") {
+            // LazyColumn can revise its extent after the first scroll and screenshot settles.
+            // Bring the final settings row back into view instead of trusting an earlier node.
+            if (text == context.getString(R.string.settings_about_entry) && (!shown(text) || !hasClickAction(text))) {
+                nodes { all -> all.firstOrNull { it.config.getOrNull(SemanticsActions.ScrollBy) != null }
+                    ?.config?.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, 10000f) }
+            }
+            shown(text) && hasClickAction(text)
+        }
         nodes { all ->
             val action = requireNotNull(clickableNode(all, text)).config[SemanticsActions.OnClick].action
             assertTrue(action?.invoke() == true)

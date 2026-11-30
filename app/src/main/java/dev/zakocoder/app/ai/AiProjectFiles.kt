@@ -131,7 +131,22 @@ fun AiProjectFiles.snapshot(id: String): AiFileSnapshot {
     return AiFileSnapshot(collected, limited, existing, listingComplete)
 }
 
-/** Publish complete bytes without replacing a target created by another process. No unsafe fallback. */
+/** Reserve the new name exclusively: Android SELinux may reject hard links even in app storage.
+ * Readers can observe a partially written new file until this call returns. On IO failure retain it
+ * for inspection; deleting by path could remove a concurrent writer's replacement. Never truncate
+ * or replace an existing file (including a symlink), and never retry with overwrite semantics.
+ */
 internal fun publishNewAiFile(temporary: java.nio.file.Path, target: java.nio.file.Path) {
-    Files.createLink(target, temporary)
+    java.nio.channels.FileChannel.open(temporary, java.nio.file.StandardOpenOption.READ).use { source ->
+        java.nio.channels.FileChannel.open(target, java.nio.file.StandardOpenOption.CREATE_NEW,
+            java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS).use { destination ->
+            val buffer = java.nio.ByteBuffer.allocate(8192)
+            while (source.read(buffer) != -1) {
+                buffer.flip()
+                while (buffer.hasRemaining()) destination.write(buffer)
+                buffer.clear()
+            }
+            destination.force(true)
+        }
+    }
 }

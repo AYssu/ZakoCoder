@@ -566,7 +566,14 @@ class ProjectWorkflowDeviceTest {
                     assertEquals(7, result.exitCode)
                     assertTrue(tasks.log(id, tasks.state.value.runs.first().id).contains("last line"))
                     val timeoutScript = "printf 'timeout started\\n'; sleep 30; touch timeout-late"
-                    try { tasks.observed(id, timeoutScript, 1000, {}) } catch (_: TimeoutCancellationException) { }
+                    try { tasks.observed(id, timeoutScript, 1000, {}); fail("Expected the command timeout") }
+                    catch (failure: dev.zakocoder.app.workflow.ProjectCommandFailure) { assertTrue(failure.timedOut) }
+                    val outerTimeoutScript = "printf 'outer timeout started\\n'; sleep 30; touch outer-timeout-late"
+                    try {
+                        withTimeout(1000) { tasks.observed(id, outerTimeoutScript, 60000, {}) }
+                        fail("Expected caller cancellation to propagate")
+                    } catch (_: TimeoutCancellationException) { }
+                    assertFalse(File(root, "outer-timeout-late").exists())
                     val cancelScript = "printf 'cancel started\\n'; sleep 30; touch cancel-late"
                     val job = launch { tasks.observed(id, cancelScript, 60000, {}) }
                     await { tasks.state.value.log.contains("cancel started") }; job.cancelAndJoin()
