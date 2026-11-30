@@ -128,15 +128,14 @@ class SmokeSafetyTest(unittest.TestCase):
             release_smoke.prepare_full_environment(device, 'full', {'checks': []})
         device.navigate.assert_called_once_with('nav_environment')
 
-    def test_workspace_file_navigation_uses_conversation_header_after_card(self):
+    def test_workspace_file_navigation_uses_named_browse_action(self):
         device = MagicMock()
-        device.labels = {'ai_new_conversation': 'New conversation'}
+        device.labels = {'home_project_actions': 'Actions for %1$s',
+                         'browse_project': 'Browse %1$s'}
         release_smoke.open_workspace_files(device, 'owned-smoke-workspace')
         self.assertEqual([unittest.mock.call.navigate('drawer_manage_workspaces', from_utility=False),
-                          unittest.mock.call.find('owned-smoke-workspace'),
-                          unittest.mock.call.click('workspace_flow_open'),
-                          unittest.mock.call.find('New conversation', description_only=True),
-                          unittest.mock.call.click('owned-smoke-workspace')], device.mock_calls)
+                          unittest.mock.call.find('Actions for owned-smoke-workspace', click=True, description_only=True),
+                          unittest.mock.call.click('Browse owned-smoke-workspace')], device.mock_calls)
 
     def test_utility_navigation_closes_cover_before_selecting_retained_drawer(self):
         device = release_smoke.Device('emulator-5554', self.root)
@@ -145,6 +144,8 @@ class SmokeSafetyTest(unittest.TestCase):
         self.assertEqual([unittest.mock.call('close', description_only=True),
                           unittest.mock.call('drawer_manage_workspaces')], click.call_args_list)
         device = MagicMock()
+        device.labels = {'home_project_actions': 'Actions for %1$s',
+                         'browse_project': 'Browse %1$s'}
         release_smoke.open_workspace_files(device, 'saved-workspace', from_utility=True)
         device.navigate.assert_called_once_with('drawer_manage_workspaces', from_utility=True)
 

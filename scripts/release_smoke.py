@@ -159,12 +159,14 @@ def complete_onboarding(device, report):
 
 def open_workspace_files(device, project, *, from_utility=False):
     device.navigate('drawer_manage_workspaces', from_utility=from_utility)
-    device.find(project)
-    device.click('workspace_flow_open')
-    # The card's View conversation action now opens the assistant. Its workspace
-    # header is the explicit entry to files and restores an already-open editor.
-    device.find(device.labels['ai_new_conversation'], description_only=True)
-    device.click(project)
+    # The card's primary action opens a conversation. Its file panel returns
+    # directly to that conversation, so use the explicit library browse action
+    # for a smoke that must close/reopen an editor from the file listing.
+    actions = device.labels['home_project_actions'].replace('%1$s', project)
+    device.find(actions, click=True, description_only=True)
+    device.click(device.labels['browse_project'].replace('%1$s', project))
+    # A saved editor can reopen full-screen. Each caller waits for its actual
+    # file or editor content instead of requiring the file-list toolbar here.
 
 
 def prepare_full_environment(device, edition, report):
@@ -272,6 +274,7 @@ def run(args):
         complete_onboarding(device, report)
         if getattr(args, 'distribution', False):
             prepare_full_environment(device, apk_edition(args.apk), report)
+        report['stage'] = 'create-project'
         device.navigate('drawer_manage_workspaces')
         device.click('workspace_flow_add')
         device.click('workspace_flow_work')
@@ -282,10 +285,12 @@ def run(args):
         device.click('create', scroll=True)
         device.find(name, timeout=35)
         report['checks'].append('project-created-through-real-ui')
+        report['stage'] = 'browse-project-files'
         open_workspace_files(device, name)
         device.find('main.py')
         device.click('main.py')
         device.click('editor_content')
+        report['stage'] = 'editor-edit-save-reopen'
         marker = 'beta_release_smoke_' + uuid.uuid4().hex[:10]
         device.shell('input', 'text', '%s#' + marker)
         # The editor saves changed buffers every three seconds; no manual-save control remains.
