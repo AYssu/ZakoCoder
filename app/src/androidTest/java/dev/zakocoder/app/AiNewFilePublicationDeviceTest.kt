@@ -4,6 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.ai.AiFileFailure
 import dev.zakocoder.app.ai.AiProjectFiles
 import dev.zakocoder.app.ai.AiSkills
+import dev.zakocoder.app.ai.publishNewAiFile
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -52,5 +53,17 @@ class AiNewFilePublicationDeviceTest {
             check(workers.awaitTermination(10, TimeUnit.SECONDS))
             root.deleteRecursively()
         }
+    }
+    @Test fun replacedStagingSymlinkCannotReadAnotherFile() {
+        val root = File(context.cacheDir, "publication-${UUID.randomUUID()}").apply { check(mkdir()) }
+        try {
+            val other = File(root, "other").apply { writeText("outside staged content") }
+            val staged = File(root, "staged-link")
+            java.nio.file.Files.createSymbolicLink(staged.toPath(), other.toPath())
+            val target = File(root, "target")
+            assertThrows(java.io.IOException::class.java) { publishNewAiFile(staged.toPath(), target.toPath()) }
+            assertFalse(target.exists())
+            assertEquals("outside staged content", other.readText())
+        } finally { root.deleteRecursively() }
     }
 }

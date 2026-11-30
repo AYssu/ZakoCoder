@@ -137,7 +137,7 @@ fun AiProjectFiles.snapshot(id: String): AiFileSnapshot {
  * or replace an existing file (including a symlink), and never retry with overwrite semantics.
  */
 internal fun publishNewAiFile(temporary: java.nio.file.Path, target: java.nio.file.Path) {
-    java.nio.channels.FileChannel.open(temporary, java.nio.file.StandardOpenOption.READ).use { source ->
+    java.nio.channels.FileChannel.open(temporary, java.nio.file.StandardOpenOption.READ, NOFOLLOW_LINKS).use { source ->
         java.nio.channels.FileChannel.open(target, java.nio.file.StandardOpenOption.CREATE_NEW,
             java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS).use { destination ->
             val buffer = java.nio.ByteBuffer.allocate(8192)

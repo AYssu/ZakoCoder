@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.semantics.getOrNull
 import io.github.rosemoe.sora.widget.CodeEditor
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -23,6 +24,21 @@ class EditorDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val workbench get() = (instrumentation.targetContext.applicationContext as ZakoApplication).workbench
     @Before fun windows() {
+        warmDeviceActivity()
+        runBlocking {
+            await { !workbench.state.value.loading && !workbench.state.value.busy }
+            if (instrumentation.targetContext.packageName.endsWith(".runtimecheck")) {
+                await { workbench.updates.state.value.initialized &&
+                    workbench.updates.state.value.phase != dev.zakocoder.app.updates.UpdatePhase.Checking }
+                instrumentation.runOnMainSync { workbench.updates.configure(false); workbench.updates.dismissPrompt() }
+            }
+            if (!workbench.state.value.onboarding.completed) {
+                org.junit.Assume.assumeTrue("First-run setup may only be completed in the isolated test app",
+                    instrumentation.targetContext.packageName.endsWith(".runtimecheck"))
+                instrumentation.runOnMainSync { workbench.completeOnboarding() }
+                await { workbench.state.value.onboarding.completed }
+            }
+        }
         instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo.apply {
             flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
@@ -34,7 +50,8 @@ class EditorDeviceTest {
             var owned: String? = null
             try {
                 val name = "Flutter review ${java.util.UUID.randomUUID().toString().take(8)}"
-                click("添加项目"); click("创建空项目")
+                openProjectLibrary(); click(instrumentation.targetContext.getString(R.string.workspace_flow_add))
+                click(instrumentation.targetContext.getString(R.string.workspace_flow_work)); click("创建空项目")
                 setField(0, name)
                 click("Flutter")
                 scrollFileIntoView("创建"); click("创建")
@@ -46,12 +63,12 @@ class EditorDeviceTest {
                     assertTrue(File(root, "pubspec.yaml").readText().contains("sdk: flutter"))
                     source.readText()
                 }
-                click("浏览文件"); click("lib"); click("main.dart")
+                openProjectFiles(); click("lib"); click("main.dart")
                 await { editor(scenario) != null && !workbench.editor.state.value.loading }
                 input(scenario, "\n// Flutter editor acceptance\n")
                 await { workbench.editor.state.value.dirty }
                 instrumentation.runOnMainSync { editor(scenario)?.hideSoftInput() }
-                click("保存")
+                await("periodic autosave completes") { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
                 await { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
                 assertEquals(original + "\n// Flutter editor acceptance\n", withContext(Dispatchers.IO) { source.readText() })
                 screenshot("flutter-created-edited-saved")
@@ -64,7 +81,7 @@ class EditorDeviceTest {
             }
         }
     }
-    @Test(timeout = 90000) fun visibleImeAndStoppedActivityRetainUnsavedBuffer(): Unit = runBlocking {
+    @Test(timeout = 90000) fun visibleImeAndStoppedActivityRetainBuffer(): Unit = runBlocking {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await { !workbench.state.value.loading && !workbench.state.value.busy }
             val previous = workbench.state.value.selectedId
@@ -77,7 +94,7 @@ class EditorDeviceTest {
                 val source = withContext(Dispatchers.IO) {
                     File(workbench.projects.directory(project.id), "main.py").apply { writeText("print('saved source')\n") }
                 }
-                click("浏览文件"); click("main.py")
+                openProjectFiles(); click("main.py")
                 await { editor(scenario) != null && !workbench.editor.state.value.loading }
                 val view = requireNotNull(editor(scenario))
                 await("editor attached and focused application window before keyboard touch") {
@@ -107,11 +124,11 @@ class EditorDeviceTest {
                 instrumentation.runOnMainSync { view.hideSoftInput() }
                 await("software keyboard hides before Activity stop") { ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
                 scenario.moveToState(Lifecycle.State.CREATED)
-                assertTrue(workbench.editor.state.value.dirty)
+                assertEquals(draft, workbench.editor.state.value.document!!.content.toString())
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 await("unsaved editor buffer restored after Activity resumes") { editor(scenario)?.text?.toString() == draft }
-                assertTrue(workbench.editor.state.value.dirty)
-                assertEquals("print('saved source')\n", withContext(Dispatchers.IO) { source.readText() })
+                await("periodic autosave after resume") { !workbench.editor.state.value.dirty && !workbench.editor.state.value.saving }
+                assertEquals(draft, withContext(Dispatchers.IO) { source.readText() })
                 screenshot("editor-ime-lifecycle")
             } finally {
                 withContext(NonCancellable) {
@@ -126,7 +143,7 @@ class EditorDeviceTest {
             }
         }
     }
-    @Test(timeout = 150000) fun editSaveSearchRecreateDiscardAndConflict(): Unit = runBlocking {
+    @Test(timeout = 150000) fun editAutosaveSearchRecreateAndConflict(): Unit = runBlocking {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             await { !workbench.state.value.loading && !workbench.state.value.busy }
             assertNull(workbench.editor.state.value.projectId)
@@ -142,7 +159,7 @@ class EditorDeviceTest {
                 val source = withContext(Dispatchers.IO) {
                     File(workbench.projects.directory(project.id), "main.py").also { it.writeBytes(bom + original.toByteArray()); it.setExecutable(true) }
                 }
-                click("浏览文件"); click("main.py")
+                openProjectFiles(); click("main.py")
                 await { editor(scenario) != null && workbench.editor.state.value.document != null }
                 assertEquals(original, workbench.editor.state.value.document!!.content.toString())
                 assertFalse(workbench.editor.state.value.dirty)
@@ -151,10 +168,10 @@ class EditorDeviceTest {
                 await { workbench.editor.state.value.dirty }
                 assertTrue(workbench.editor.state.value.document!!.content.toString().contains("# 中文输入"))
                 click("撤销")
-                await { !workbench.editor.state.value.dirty }
+                await { workbench.editor.state.value.document!!.content.toString() == original }
                 click("重做")
-                await { workbench.editor.state.value.dirty }
-                click("保存")
+                await { workbench.editor.state.value.document!!.content.toString().contains("# 中文输入") }
+                await("periodic autosave completes") { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
                 await { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
                 withContext(Dispatchers.IO) {
                     val bytes = source.readBytes()
@@ -163,7 +180,7 @@ class EditorDeviceTest {
                     assertTrue(bytes.toString(Charsets.UTF_8).contains("# 中文输入"))
                     assertTrue(source.canExecute())
                 }
-                click("查找与替换")
+                click(instrumentation.targetContext.getString(R.string.editor_file_actions)); click(instrumentation.targetContext.getString(R.string.editor_replace))
                 setField(0, "你好")
                 await { editor(scenario)?.searcher?.takeIf { it.hasQuery() }?.matchedPositionCount == 1 }
                 click("下一个匹配")
@@ -183,7 +200,6 @@ class EditorDeviceTest {
                 val buffer = workbench.editor.state.value.document!!.content
                 scenario.recreate()
                 await { editor(scenario)?.text === buffer }
-                assertTrue(workbench.editor.state.value.dirty)
                 assertTrue(editor(scenario)!!.canUndo())
                 click("撤销")
                 await { !workbench.editor.state.value.document!!.content.toString().contains("世界") }
@@ -195,39 +211,34 @@ class EditorDeviceTest {
                 await { editor(scenario)?.text?.toString() == beforeRecreate }
                 click("撤销")
                 await { !workbench.editor.state.value.document!!.content.toString().contains("activity draft") }
+                await("autosave before leaving the editor") { !workbench.editor.state.value.dirty && !workbench.editor.state.value.saving }
                 click("返回文件列表")
-                click("继续编辑")
-                assertNotNull(editor(scenario))
-                click("返回文件列表")
-                click("保存并离开")
                 await { workbench.editor.state.value.projectId == null }
                 assertTrue(withContext(Dispatchers.IO) { source.readText().contains("世界") })
                 click("main.py")
-                await { editor(scenario) != null }
-                input(scenario, "# 本地草稿\r\n")
-                click("返回文件列表")
-                screenshot("editor-unsaved")
-                click("放弃修改")
-                await { workbench.editor.state.value.projectId == null }
-                assertFalse(withContext(Dispatchers.IO) { source.readText().contains("本地草稿") })
-                click("main.py")
-                await { editor(scenario) != null }
+                await { editor(scenario) != null && !workbench.editor.state.value.loading }
                 input(scenario, "# 保留缓冲区\r\n")
                 val unsaved = workbench.editor.state.value.document!!.content.toString()
                 withContext(Dispatchers.IO) { source.writeText("# external edit\nprint('磁盘新内容')\n") }
-                click("保存")
-                await { !workbench.editor.state.value.saving && workbench.editor.state.value.conflict }
+                await("autosave rejects an external edit") { !workbench.editor.state.value.saving && workbench.editor.state.value.conflict }
                 assertEquals(unsaved, workbench.editor.state.value.document!!.content.toString())
                 assertEquals("# external edit\nprint('磁盘新内容')\n", withContext(Dispatchers.IO) { source.readText() })
                 screenshot("editor-conflict")
+                fun visibleWindows(): Int {
+                    var count = 0
+                    instrumentation.runOnMainSync { count = android.view.inspector.WindowInspector.getGlobalWindowViews().count { it.isShown } }
+                    return count
+                }
+                val editorWindowCount = visibleWindows()
                 click("重新加载文件"); click("取消")
+                await("reload dialog exit animation finishes before reopening") { visibleWindows() <= editorWindowCount }
                 assertEquals(unsaved, workbench.editor.state.value.document!!.content.toString())
                 click("重新加载文件"); click("重新加载")
                 await { !workbench.editor.state.value.loading && !workbench.editor.state.value.dirty && !workbench.editor.state.value.conflict }
                 assertEquals("# external edit\nprint('磁盘新内容')\n", workbench.editor.state.value.document!!.content.toString())
                 editor(scenario)?.let { view -> instrumentation.runOnMainSync { view.hideSoftInput() } }
                 screenshot("editor-code")
-                click("返回文件列表"); click("返回项目库")
+                click("返回文件列表"); click(instrumentation.targetContext.getString(R.string.back_to_library))
             } finally {
                 withContext(NonCancellable) {
                     await { !workbench.editor.state.value.loading && !workbench.editor.state.value.saving }
@@ -257,7 +268,7 @@ class EditorDeviceTest {
                     File(it, "large.txt").writeText("a\n".repeat(600000))
                     File(it, "empty.txt").writeText("")
                 } }
-                click("浏览文件")
+                openProjectFiles()
                 for (nameFile in listOf("binary.bin", "invalid.txt", "large.txt")) {
                     val before = withContext(Dispatchers.IO) { File(root, nameFile).readBytes() }
                     click(nameFile)
@@ -268,9 +279,9 @@ class EditorDeviceTest {
                 }
                 click("empty.txt"); await { editor(scenario) != null }
                 input(scenario, "空文件也能编辑")
-                click("保存"); await { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
+                await("periodic autosave completes") { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }; await { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
                 assertEquals("空文件也能编辑", withContext(Dispatchers.IO) { File(root, "empty.txt").readText() })
-                click("返回文件列表"); click("返回项目库")
+                click("返回文件列表"); click(instrumentation.targetContext.getString(R.string.back_to_library))
             } finally {
                 withContext(NonCancellable) {
                     await { !workbench.editor.state.value.loading && !workbench.editor.state.value.saving }
@@ -305,7 +316,7 @@ class EditorDeviceTest {
                     examples.forEach { (file, text) -> File(root, file).writeText(text) }
                     File(root, "large-valid.txt").writeText(("alpha".repeat(10) + "\n").repeat(18000))
                 } }
-                click("浏览文件")
+                openProjectFiles()
                 for ((file, text) in examples) {
                     click(file); await("native editor opened for $file") { editor(scenario) != null }
                     await("lexical spans ready for $file") { colored(scenario, 0) }
@@ -316,9 +327,9 @@ class EditorDeviceTest {
                 click("large-valid.txt"); await("large valid text editor opened") { editor(scenario) != null }
                 assertEquals(18001, editor(scenario)!!.lineCount)
                 input(scenario, "尾行可编辑")
-                click("保存"); await { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
+                await("periodic autosave completes") { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }; await { !workbench.editor.state.value.saving && !workbench.editor.state.value.dirty }
                 assertTrue(withContext(Dispatchers.IO) { File(root, "large-valid.txt").readText().endsWith("尾行可编辑") })
-                click("返回文件列表"); click("返回项目库")
+                click("返回文件列表"); click(instrumentation.targetContext.getString(R.string.back_to_library))
             } finally {
                 withContext(NonCancellable) {
                     await { !workbench.editor.state.value.loading && !workbench.editor.state.value.saving }
@@ -341,7 +352,13 @@ class EditorDeviceTest {
     private fun editor(scenario: ActivityScenario<MainActivity>): CodeEditor? {
         var found: CodeEditor? = null
         fun walk(v: View) { if (v is CodeEditor) found = v; if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
-        scenario.onActivity { walk(it.window.decorView) }; return found
+        // The production workspace hosts the editor in a dialog window.
+        val inspect = Runnable {
+            android.view.inspector.WindowInspector.getGlobalWindowViews().filter { it.isShown }.forEach(::walk)
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) inspect.run()
+        else instrumentation.runOnMainSync(inspect)
+        return found
     }
     private suspend fun tapEditorWithRealInput(view: CodeEditor) {
         val attempts = mutableListOf<String>()
@@ -427,11 +444,41 @@ class EditorDeviceTest {
         }))
         delay(250)
     }
+    private suspend fun openProjectLibrary() {
+        click(instrumentation.targetContext.getString(R.string.app_navigation_open))
+        click(instrumentation.targetContext.getString(R.string.drawer_manage_workspaces))
+    }
+    private suspend fun openProjectFiles() {
+        val project = requireNotNull(workbench.state.value.project)
+        openProjectLibrary()
+        click(instrumentation.targetContext.getString(R.string.home_project_actions, project.name))
+        click(instrumentation.targetContext.getString(R.string.browse_project, project.name))
+    }
     private suspend fun click(label: String) {
-        await("visible navigation control: $label") { find(label) != null }
-        var node = find(label)!!
-        while (!node.isClickable && node.parent != null) node = node.parent
-        assertTrue("Click $label", node.performAction(AccessibilityNodeInfo.ACTION_CLICK)); delay(250)
+        var accepted = false
+        await("enabled navigation control: $label") {
+            instrumentation.runOnMainSync {
+                val all = mutableListOf<androidx.compose.ui.semantics.SemanticsNode>()
+                fun collect(node: androidx.compose.ui.semantics.SemanticsNode) { all += node; node.children.forEach(::collect) }
+                fun visit(view: View) {
+                    if (!view.isShown) return
+                    if (view is androidx.compose.ui.platform.ViewRootForTest) collect(view.semanticsOwner.unmergedRootSemanticsNode)
+                    if (view is ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
+                }
+                android.view.inspector.WindowInspector.getGlobalWindowViews().forEach(::visit)
+                fun enabled(node: androidx.compose.ui.semantics.SemanticsNode) =
+                    node.boundsInWindow.width > 0 && node.boundsInWindow.height > 0 &&
+                        generateSequence(node) { it.parent }.none { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Disabled) != null }
+                val matches = all.asReversed().filter { node -> enabled(node) && (
+                    node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.any { it.text == label } == true ||
+                        label in node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription).orEmpty()) }
+                val action = matches.firstNotNullOfOrNull { node -> generateSequence(node) { it.parent }.filter(::enabled)
+                    .firstNotNullOfOrNull { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.action } }
+                if (action != null) accepted = action()
+            }
+            accepted
+        }
+        delay(250)
     }
     private suspend fun scrollFileIntoView(fileName: String) {
         repeat(8) {
@@ -444,8 +491,26 @@ class EditorDeviceTest {
             }
             instrumentation.uiAutomation.windows.mapNotNull { it.root }
                 .filter { it.packageName?.toString() == instrumentation.targetContext.packageName }.forEach(::visit)
-            val target = requireNotNull(scrollable) { "No project file list can scroll to $fileName" }
-            assertTrue("Scroll project file list toward $fileName", target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            val target = scrollable
+            if (target != null) assertTrue("Scroll project file list toward $fileName", target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            else {
+                var scrolled = false
+                instrumentation.runOnMainSync {
+                    val nodes = mutableListOf<androidx.compose.ui.semantics.SemanticsNode>()
+                    fun collect(node: androidx.compose.ui.semantics.SemanticsNode) { nodes += node; node.children.forEach(::collect) }
+                    fun visit(view: View) {
+                        if (!view.isShown) return
+                        if (view is androidx.compose.ui.platform.ViewRootForTest) collect(view.semanticsOwner.unmergedRootSemanticsNode)
+                        if (view is ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
+                    }
+                    android.view.inspector.WindowInspector.getGlobalWindowViews().forEach(::visit)
+                    scrolled = nodes.asReversed().firstNotNullOfOrNull { node ->
+                        if (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) != null)
+                            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.ScrollBy)?.action else null
+                    }?.invoke(0f, 1000f) == true
+                }
+                assertTrue("Compose file list scrolls toward $fileName", scrolled)
+            }
             delay(250)
         }
         await("file visible after scrolling its project list: $fileName") { find(fileName)?.isVisibleToUser == true }

@@ -33,4 +33,13 @@ class AiNewFilePublicationTest {
         assertTrue(Files.isSymbolicLink(target.toPath()))
         assertEquals("external bytes", external.readText())
     }
+    @Test fun replacedStagingSymlinkCannotBeReadIntoNewFile() {
+        val external = temporary.newFile("external").apply { writeText("external bytes") }
+        val staged = external.parentFile.resolve("staged-link")
+        Files.createSymbolicLink(staged.toPath(), external.toPath())
+        val target = external.parentFile.resolve("target")
+        assertThrows(java.io.IOException::class.java) { publishNewAiFile(staged.toPath(), target.toPath()) }
+        assertFalse(Files.exists(target.toPath()))
+        assertEquals("external bytes", external.readText())
+    }
 }

@@ -2,9 +2,15 @@ package dev.zakocoder.app
 
 import android.content.ContextWrapper
 import android.graphics.Bitmap
-import android.os.Bundle
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.platform.ViewRootForTest
+import android.view.inspector.WindowInspector
+import android.view.ViewGroup
+import android.view.View
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.ai.*
@@ -28,20 +34,29 @@ class AiTaskQueuePageDeviceTest {
     private val context = instrumentation.targetContext
     private var failureScreenshot = "failure"
     private var diagnostic: () -> String = { "Workbench not yet created" }
-    private fun nodes(): List<AccessibilityNodeInfo> {
-        fun descendants(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = buildList {
-            if (!node.refresh()) return@buildList
-            add(node)
-            repeat(node.childCount) { node.getChild(it)?.let { addAll(descendants(it)) } }
+    private fun <T> semantics(block: (List<SemanticsNode>) -> T): T {
+        val result = java.util.concurrent.atomic.AtomicReference<T>()
+        instrumentation.runOnMainSync {
+            val all = mutableListOf<SemanticsNode>()
+            fun collect(node: SemanticsNode) { all += node; node.children.forEach(::collect) }
+            fun visit(view: View) {
+                if (!view.isShown) return
+                if (view is ViewRootForTest) collect(view.semanticsOwner.unmergedRootSemanticsNode)
+                if (view is ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
+            }
+            WindowInspector.getGlobalWindowViews().forEach(::visit)
+            result.set(block(all))
         }
-        return instrumentation.uiAutomation.windows.mapNotNull { it.root?.takeIf { root -> root.refresh() } }
-            .filter { it.packageName?.toString() == context.packageName }.flatMap(::descendants)
+        return result.get()
     }
-    private fun candidates(label: String) = nodes().filter {
-        it.isVisibleToUser && (it.text?.toString()?.lines()?.contains(label) == true ||
-            it.contentDescription?.toString()?.lines()?.contains(label) == true)
-    }
-    private fun find(label: String) = candidates(label).firstOrNull()
+    private fun find(label: String) = semantics { all -> all.lastOrNull { node ->
+        node.boundsInWindow.width > 0 && node.boundsInWindow.height > 0 && (
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true ||
+                label in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty())
+    } }
+    private fun composerText() = semantics { all -> all.firstOrNull {
+        it.config.getOrNull(SemanticsActions.SetText) != null
+    }?.config?.getOrNull(SemanticsProperties.EditableText)?.text }
     private suspend fun await(label: String, predicate: () -> Boolean) {
         try { withTimeout(25000) { while (!predicate()) delay(60) } }
         catch (error: TimeoutCancellationException) {
@@ -50,41 +65,29 @@ class AiTaskQueuePageDeviceTest {
         }
     }
     private suspend fun click(label: String) {
-        fun target(): AccessibilityNodeInfo? {
-            // parent may be an older accessibility cache entry even when the matched icon
-            // was refreshed during tree traversal; refresh each candidate before reading actions.
-            fun clickable(node: AccessibilityNodeInfo) = node.refresh() && node.isVisibleToUser && node.isEnabled && node.isClickable &&
-                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
-            val matches = candidates(label)
-            matches.firstOrNull(::clickable)?.let { return it }
-            for (match in matches) {
-                var node = match.parent
-                while (node != null) {
-                    if (clickable(node)) return node
-                    node = node.parent
-                }
+        await("Enabled action: $label") {
+            semantics { all ->
+                fun enabled(node: SemanticsNode) = node.boundsInWindow.width > 0 && node.boundsInWindow.height > 0 &&
+                    generateSequence(node) { it.parent }.none { it.config.getOrNull(SemanticsProperties.Disabled) != null }
+                val matches = all.asReversed().filter { node -> enabled(node) && (
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true ||
+                        label in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()) }
+                val action = matches.firstNotNullOfOrNull { node -> generateSequence(node) { it.parent }.filter(::enabled)
+                    .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action } }
+                action?.invoke() == true
             }
-            return null
         }
-        try { await("Enabled action: $label") { target() != null } }
-        catch (error: AssertionError) {
-            val chain = candidates(label).joinToString("\n") { match ->
-                generateSequence(match) { it.parent }.take(8).joinToString(" -> ") {
-                    "${it.className}(visible=${it.isVisibleToUser},enabled=${it.isEnabled},clickable=${it.isClickable},actions=${it.actionList.map { action -> action.id }})"
-                }
-            }
-            throw AssertionError("${error.message}\nMatching accessibility chains:\n$chain", error)
-        }
-        assertTrue("Click $label", requireNotNull(target()).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        // Streaming indicators keep the UI busy; do not wait for the gated request to finish.
         delay(120)
     }
     private suspend fun enter(text: String) {
-        await("Enabled actual composer") { nodes().any { it.isVisibleToUser && it.isEditable && it.isEnabled } }
-        val composer = requireNotNull(nodes().firstOrNull { it.isVisibleToUser && it.isEditable && it.isEnabled })
-        assertTrue("Set actual composer text", composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }))
-        await("Composer displays input") { nodes().any { it.isEditable && it.text?.toString() == text } }
+        await("Enabled actual composer") { composerText() != null }
+        semantics { all ->
+            val field = all.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+            assertTrue("Set actual composer text", field.config[SemanticsActions.SetText]
+                .action!!.invoke(androidx.compose.ui.text.AnnotatedString(text)))
+        }
+        await("Composer displays input") { composerText() == text }
     }
     private suspend fun screenshot(name: String) {
         delay(250)
@@ -147,6 +150,9 @@ class AiTaskQueuePageDeviceTest {
             withContext(Dispatchers.IO) {
                 shell("cmd uimode night ${if (dark) "yes" else "no"}")
                 fixture.config.save(fixture.server.url("/v1").toString(), "gpt-6.1-sol", "test-only-placeholder")
+                isolated.getSharedPreferences("app_updates", 0).edit().putBoolean("automatic", false).commit()
+                dev.zakocoder.app.settings.OnboardingRepository(isolated).save(
+                    dev.zakocoder.app.settings.OnboardingProgress(completed = true))
             }
             withContext(Dispatchers.Main) {
                 owned = Workbench(isolated, aiTransport = fixture.transport, aiConfig = fixture.config,
@@ -162,18 +168,26 @@ class AiTaskQueuePageDeviceTest {
                     "modelsLoading=${models.loading}, modelsSaving=${models.saving}, failure=${state.failureKind}\n${state.taskDiagnostic}"
             }
             await("Workbench initialized") { !workbench.state.value.loading && !workbench.ai.models.state.value.loading && !workbench.mcp.state.value.loading }
-            withContext(Dispatchers.Main) { workbench.create("移动端队列验收") }
+            val projectName = "移动端队列验收 ${fixture.token.takeLast(6)}"
+            withContext(Dispatchers.Main) { workbench.create(projectName) }
             await("Synthetic project created") { !workbench.state.value.busy && workbench.state.value.project != null }
             withContext(Dispatchers.Main) { workbench.ai.select(workbench.state.value.selectedId) }
             val ai = workbench.ai
-            await("Project assistant ready") { ai.state.value.configured && !ai.state.value.permissionsLoading && !ai.state.value.skillsLoading }
+            await("Project assistant ready") { ai.state.value.configured && !ai.state.value.restoring &&
+                ai.state.value.projectId == workbench.state.value.selectedId && !ai.state.value.permissionsLoading && !ai.state.value.skillsLoading }
+            // This case proves steering preserves an explicit Ask policy, independent of product defaults.
+            withContext(Dispatchers.Main) { ai.setPolicy(AiPolicy(AiPermission.Ask)) }
+            await("Explicit fixture policy saved") { !ai.state.value.permissionsSaving && ai.state.value.policy.default == AiPermission.Ask }
             replies.add(calls = listOf("one", "two").map { id -> AiCall(id, "write_file", JSONObject()
                 .put("path", "$id.txt").put("content", "never write").put("reason", "测试未执行工具的完整回执").toString()) }, gate = firstGate)
             replies.add("已收到补充要求，没有修改文件。")
             withContext(Dispatchers.IO) { warmDeviceActivity() }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity -> activity.setContent { ZakoCoderApp(workbench) } }
-                click(context.getString(R.string.app_navigation_open)); click(context.getString(R.string.nav_ai))
+                // setContent schedules composition. Wait for this fixture's page rather than
+                // writing into MainActivity's previous application composer before replacement.
+                await("Isolated application page composed") { find(projectName) != null }
+                instrumentation.waitForIdleSync()
                 enter("先创建两个测试文件")
                 click(context.getString(R.string.ai_send))
                 await("First actual request in flight") { ai.state.value.active && fixture.server.requestCount == 1 }
@@ -183,7 +197,7 @@ class AiTaskQueuePageDeviceTest {
                 screenshot("$theme-running-supplement")
                 click(context.getString(R.string.ai_queue_steer))
                 await("Actual controller holds pending supplement") { ai.state.value.queuedMessages.any { it.text == supplement && it.status == AiQueuedStatus.Pending } }
-                await("Composer cleared by supplement callback") { nodes().any { it.isEditable && it.text.isNullOrEmpty() } }
+                await("Composer cleared by supplement callback") { composerText() == "" }
                 await("Pending supplement is rendered") { find(supplement) != null }
                 screenshot("$theme-supplement-pending")
                 firstGate.countDown()
