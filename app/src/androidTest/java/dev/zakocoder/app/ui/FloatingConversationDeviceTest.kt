@@ -141,27 +141,51 @@ class FloatingConversationDeviceTest {
                     for (night in listOf(false, true)) {
                         shell("cmd uimode night ${if (night) "yes" else "no"}")
                         await { (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
+                        ui.capture("floating/${if (night) "night" else "day"}-bubble")
                         tap(context.getString(R.string.floating_short))
                         ui.await("Expanded background overlay") { ui.has(context.getString(R.string.floating_input)) }
                         assertTrue(wb.floating.state.value.expanded)
-                        val prompt = "${if (night) "night" else "day"} overlay generated request"
+                        if (!night) {
+                            ui.await("Empty conversation guidance") { ui.has(context.getString(R.string.floating_empty_title)) }
+                            ui.capture("floating/day-empty")
+                        }
+                        val prompt = "${if (night) "夜间" else "日间"}：帮我检查当前修改，并说明下一步怎么验证。"
                         nodes { all ->
                             val field = all.single { it.config.getOrNull(SemanticsActions.SetText) != null }
                             assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
                             assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(prompt)))
                         }
-                        f.enqueue("Generated overlay answer")
+                        ui.await("Entered draft is visible") {
+                            nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == prompt } }
+                        }
+                        if (!night) {
+                            tap(context.getString(R.string.floating_collapse))
+                            tap(context.getString(R.string.floating_short))
+                            ui.capture("floating/day-restored-draft")
+                            ui.await("Collapsed draft is restored") {
+                                nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == prompt } }
+                            }
+                            nodes { all ->
+                                val field = all.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                                assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
+                            }
+                        }
+                        f.enqueue("我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。")
                         main { assertFalse(wb.sendFloatingConversation("stale-owner", wb.ai.state.value.conversationId, "must not send")) }
                         assertNull(f.server.takeRequest(150, TimeUnit.MILLISECONDS))
+                        ui.await("Real IME is visible") {
+                            nodes { WindowInspector.getGlobalWindowViews().any { it.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true } }
+                        }
+                        if (!night) assertFalse("Hide empty guidance when IME leaves little reading space", ui.has(context.getString(R.string.floating_empty_title)))
                         ui.capture("floating/${if (night) "night" else "day"}-keyboard")
                         tap(context.getString(R.string.ai_send))
-                        await { !wb.ai.state.value.active && wb.ai.state.value.timeline.any { it.text == "Generated overlay answer" } }
+                        await { !wb.ai.state.value.active && wb.ai.state.value.timeline.any { it.text == "我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。" } }
                         assertEquals("", wb.ai.state.value.error)
                         val request = f.server.takeRequest(5, TimeUnit.SECONDS) ?: error("Missing overlay request")
                         assertTrue(request.body.readUtf8().contains(prompt))
                         ui.await("Reply is visibly inside the overlay after send") {
                             nodes { all ->
-                                val message = all.lastOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Generated overlay answer" } == true }
+                                val message = all.lastOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。" } == true }
                                 message != null && message.boundsInWindow.height > 0f && message.boundsInWindow.width > 0f
                             }
                         }
