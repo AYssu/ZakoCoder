@@ -176,7 +176,10 @@ class FloatingConversationDeviceTest {
                         ui.await("Real IME is visible") {
                             nodes { WindowInspector.getGlobalWindowViews().any { it.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true } }
                         }
-                        if (!night) assertFalse("Hide empty guidance when IME leaves little reading space", ui.has(context.getString(R.string.floating_empty_title)))
+                        // System IME visibility can precede Compose's inset animation and remeasure.
+                        if (!night) ui.await("Hide empty guidance after IME layout settles") {
+                            !ui.has(context.getString(R.string.floating_empty_title))
+                        }
                         ui.capture("floating/${if (night) "night" else "day"}-keyboard")
                         tap(context.getString(R.string.ai_send))
                         await { !wb.ai.state.value.active && wb.ai.state.value.timeline.any { it.text == "我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。" } }
