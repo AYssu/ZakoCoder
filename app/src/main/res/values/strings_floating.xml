@@ -1,6 +1,5 @@
 <resources>
     <string name="floating_title">悬浮对话</string>
-    <string name="floating_short">AI</string>
     <string name="floating_enabled">已开启，点击关闭；空闲时自动贴边</string>
     <string name="floating_disabled">允许显示在其他应用上层后，本次运行可后台对话</string>
     <string name="floating_failed">无法显示悬浮窗，请检查悬浮窗权限并重试</string>

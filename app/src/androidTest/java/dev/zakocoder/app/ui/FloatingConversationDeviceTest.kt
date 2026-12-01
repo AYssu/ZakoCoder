@@ -59,7 +59,7 @@ class FloatingConversationDeviceTest {
         return result.get()
     }
     private fun bubbleBounds(): Rect = nodes { all ->
-        val label = all.single { it.config.getOrNull(SemanticsProperties.Text)?.any { it.text == context.getString(R.string.floating_short) } == true }
+        val label = all.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(context.getString(R.string.floating_title)) == true }
         val root = generateSequence(label) { it.parent }.last()
         root.boundsInRoot.translate(requireNotNull(offsets[label]))
     }
@@ -93,11 +93,11 @@ class FloatingConversationDeviceTest {
             try {
                 main { assertTrue(wb.setFloatingConversation(true)) }
                 await { wb.state.value.backgroundServiceRunning }
-                ui.await("Service-owned overlay") { ui.has(context.getString(R.string.floating_short)) }
+                ui.await("Service-owned overlay") { ui.has(context.getString(R.string.floating_title)) }
                 shell("input keyevent 3")
                 delay(500)
                 assertTrue(wb.state.value.backgroundServiceRunning)
-                tap(context.getString(R.string.floating_short))
+                tap(context.getString(R.string.floating_title))
                 ui.await("Service-owned expanded overlay") { ui.has(context.getString(R.string.floating_title)) }
                 ui.capture("floating/service-background")
                 tap(context.getString(R.string.floating_close))
@@ -136,13 +136,13 @@ class FloatingConversationDeviceTest {
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { activity -> activity.setContent { Text("Overlay fixture background") } }
                     main { assertTrue(wb.floating.enable()); wb.floating.attach(host) }
-                    ui.await("Real overlay bubble") { ui.has(context.getString(R.string.floating_short)) }
+                    ui.await("Real overlay bubble") { ui.has(context.getString(R.string.floating_title)) }
                     shell("input keyevent 3")
                     for (night in listOf(false, true)) {
                         shell("cmd uimode night ${if (night) "yes" else "no"}")
                         await { (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
                         ui.capture("floating/${if (night) "night" else "day"}-bubble")
-                        tap(context.getString(R.string.floating_short))
+                        tap(context.getString(R.string.floating_title))
                         ui.await("Expanded background overlay") { ui.has(context.getString(R.string.floating_input)) }
                         assertTrue(wb.floating.state.value.expanded)
                         if (!night) {
@@ -160,7 +160,7 @@ class FloatingConversationDeviceTest {
                         }
                         if (!night) {
                             tap(context.getString(R.string.floating_collapse))
-                            tap(context.getString(R.string.floating_short))
+                            tap(context.getString(R.string.floating_title))
                             ui.capture("floating/day-restored-draft")
                             ui.await("Collapsed draft is restored") {
                                 nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == prompt } }
@@ -191,7 +191,7 @@ class FloatingConversationDeviceTest {
                         }
                         ui.capture("floating/${if (night) "night" else "day"}-reply")
                         tap(context.getString(R.string.floating_collapse))
-                        ui.await("Collapsed") { !wb.floating.state.value.expanded && ui.has(context.getString(R.string.floating_short)) }
+                        ui.await("Collapsed") { !wb.floating.state.value.expanded && ui.has(context.getString(R.string.floating_title)) }
                         val before = bubbleBounds()
                         val start = before.center
                         val down = SystemClock.uptimeMillis()
@@ -207,7 +207,7 @@ class FloatingConversationDeviceTest {
                         assertTrue(docked.top >= 0)
                         ui.capture("floating/${if (night) "night" else "day"}-docked")
                     }
-                    tap(context.getString(R.string.floating_short))
+                    tap(context.getString(R.string.floating_title))
                     tap(context.getString(R.string.floating_close))
                     ui.await("Overlay removed") { !wb.floating.state.value.enabled && !ui.has(context.getString(R.string.floating_title)) }
                     main { assertFalse(wb.sendFloatingConversation(wb.ai.state.value.projectId, wb.ai.state.value.conversationId, "closed")) }

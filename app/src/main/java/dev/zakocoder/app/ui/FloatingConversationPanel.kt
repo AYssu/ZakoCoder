@@ -1,5 +1,7 @@
 package dev.zakocoder.app.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -62,13 +64,14 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
             val palette = LocalWorkbenchPalette.current
             if (!overlay.expanded) Surface(
                 Modifier.fillMaxSize().padding(4.dp).then(drag).clickable { floating.expand(true) },
-                shape = RoundedCornerShape(16.dp), color = palette.primaryFill,
+                shape = RoundedCornerShape(16.dp), color = palette.surfaceRaised,
                 contentColor = palette.onPrimary, shadowElevation = 2.dp,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.floating_short), style = MaterialTheme.typography.titleMedium)
+                    Image(painterResource(R.drawable.floating_brand),
+                        contentDescription = stringResource(R.string.floating_title), modifier = Modifier.size(44.dp))
                     if (chat.active) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)
-                        .size(6.dp).background(palette.onPrimary, CircleShape))
+                        .size(6.dp).background(palette.primary, CircleShape))
                 }
             } else Surface(
                 Modifier.fillMaxSize().padding(4.dp), shape = RoundedCornerShape(16.dp),
