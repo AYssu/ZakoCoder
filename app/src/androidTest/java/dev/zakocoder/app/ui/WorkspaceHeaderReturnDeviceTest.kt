@@ -318,6 +318,10 @@ class WorkspaceHeaderReturnDeviceTest {
 
     /** Inline workspace editors share the Activity dispatcher; independent editors may use a Dialog. */
     private fun editorBack(scenario: ActivityScenario<MainActivity>, predictive: Boolean = true) {
+        // Activity recreation exposes the new editor semantics before its window gains focus.
+        await("Editor window is focused before dispatching Back") {
+            main { WindowInspector.getGlobalWindowViews().any { it.isShown && it.hasWindowFocus() } }
+        }
         var activityFocused = false
         scenario.onActivity { activityFocused = it.hasWindowFocus() }
         if (activityFocused) {
