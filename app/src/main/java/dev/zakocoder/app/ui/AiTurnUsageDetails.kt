@@ -2,6 +2,7 @@ package dev.zakocoder.app.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +71,7 @@ internal fun AiTurnUsageDetails(usage: AiTurnUsage, timing: AiTurnTiming?, conte
         }.padding(8.dp)) {
             Surface(Modifier.width(216.dp).heightIn(max = maxHeight).testTag("ai-turn-usage-details"),
                 shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp) {
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.turn_usage_details_title), style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 15.sp), color = colors.strong)

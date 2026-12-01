@@ -2,6 +2,7 @@ package dev.zakocoder.app.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -68,7 +69,7 @@ internal fun AiModelPicker(ai: AiController, close: () -> Unit, onManage: () -> 
             translationY = (1 - progress.value) * 5.dp.toPx()
         }.padding(8.dp)) {
             Surface(Modifier.width(width).heightIn(max = maxHeight).testTag("ai-model-popover"),
-                color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp), shadowElevation = 6.dp) {
+                color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 AiModelPickerContent(state, task.active || task.restoring, dismissing = closing,
                     onSelect = ai.models::selectModel, onReasoning = ai.models::setReasoning,
                     onRetry = ai.models::retry, onManage = { navigate = onManage; closing = true })
@@ -89,6 +90,10 @@ internal fun AiModelPickerContent(state: AiModelsState, locked: Boolean,
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.ai_choose_model),
                 fontSize = 12.sp, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
+        }
+        composerModelSummary(active)?.let { summary ->
+            Text(summary, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box(Modifier.fillMaxWidth().height(2.dp)) {
             if (state.loading || state.saving || state.probing) LinearProgressIndicator(Modifier.fillMaxSize())

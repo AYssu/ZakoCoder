@@ -5,6 +5,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import dev.zakocoder.app.ui.theme.LocalWorkbenchPalette
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +64,7 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
             val focus = LocalFocusManager.current
             val keyboard = LocalSoftwareKeyboardController.current
             val palette = LocalWorkbenchPalette.current
+            val windowTitle = stringResource(R.string.floating_title)
             if (!overlay.expanded) Surface(
                 Modifier.fillMaxSize().padding(4.dp).then(drag).clickable { floating.expand(true) },
                 shape = RoundedCornerShape(16.dp), color = palette.surfaceRaised,
@@ -80,10 +83,12 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
             ) {
                 Column(Modifier.fillMaxSize().imePadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).heightIn(min = 56.dp).then(drag), verticalArrangement = Arrangement.Center) {
-                            Text(stringResource(R.string.floating_title), style = MaterialTheme.typography.titleSmall)
+                        Column(Modifier.weight(1f).heightIn(min = 48.dp).then(drag)
+                            .semantics { contentDescription = windowTitle }, verticalArrangement = Arrangement.Center) {
                             Text(app.projects.singleOrNull { it.id == chat.projectId }?.name ?: stringResource(R.string.general_conversations),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = palette.textPrimary)
+                            Text(stringResource(R.string.floating_message_preview),
                                 style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                         }
                         WorkbenchIconButton(onClick = workbench::openFloatingConversationInApp) {
@@ -119,23 +124,22 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                             Text(stringResource(R.string.floating_empty_title), style = MaterialTheme.typography.titleSmall)
                             Text(stringResource(R.string.floating_empty_hint), style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary)
+                            Text(stringResource(R.string.floating_preview_hint), style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary)
                         }
                         LazyColumn(Modifier.fillMaxSize(), state = scroll,
                             contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             items(entries, key = { it.id }) { entry ->
                                 val user = entry.role == AiRole.User
                                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-                                    if (!user) Text(stringResource(R.string.ai_quote_assistant),
-                                        Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelSmall,
-                                        color = palette.textSecondary)
                                     SelectionContainer {
                                         Text(entry.text.take(3000),
                                             Modifier.widthIn(max = 280.dp)
-                                                .background(if (user) palette.surfaceAccent else Color.Transparent, RoundedCornerShape(12.dp))
+                                                .background(if (user) palette.surfaceSunken else Color.Transparent, RoundedCornerShape(12.dp))
                                                 .padding(horizontal = if (user) 12.dp else 0.dp, vertical = if (user) 8.dp else 0.dp),
                                             maxLines = 12, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = if (user) palette.onPrimaryContainer else palette.textPrimary)
+                                            color = palette.textPrimary)
                                     }
                                 }
                             }
@@ -163,17 +167,18 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                             style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextField(input, { if (it.length <= 16000) { input = it; failed = false } else failed = true },
-                                Modifier.weight(1f), maxLines = 4,
-                                placeholder = { Text(stringResource(R.string.floating_input), style = MaterialTheme.typography.bodyMedium) },
-                                textStyle = MaterialTheme.typography.bodyMedium,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = palette.surfaceSunken, unfocusedContainerColor = palette.surfaceSunken,
-                                    disabledContainerColor = palette.surfaceSunken,
-                                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                                    disabledIndicatorColor = Color.Transparent,
-                                ),
+                            BasicTextField(input, { if (it.length <= 16000) { input = it; failed = false } else failed = true },
+                                Modifier.weight(1f).background(palette.surfaceSunken, RoundedCornerShape(12.dp))
+                                    .heightIn(min = 48.dp).padding(12.dp), maxLines = 4,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                                cursorBrush = SolidColor(palette.primary),
+                                decorationBox = { field ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (input.isEmpty()) Text(stringResource(R.string.floating_input),
+                                            style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                                        field()
+                                    }
+                                },
                                 enabled = !chat.restoring && !chat.permissionsLoading && !chat.permissionsSaving)
                             val stopDescription = stringResource(R.string.ai_stop)
                             val stopping = chat.active || chat.questionContinuation != null
@@ -196,8 +201,6 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                         }
                         if (failed) Text(stringResource(R.string.floating_send_failed), color = palette.dangerText,
                             style = MaterialTheme.typography.labelSmall)
-                        Text(stringResource(R.string.floating_preview_hint), Modifier.padding(horizontal = 4.dp),
-                            style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                     }
                 }
             }

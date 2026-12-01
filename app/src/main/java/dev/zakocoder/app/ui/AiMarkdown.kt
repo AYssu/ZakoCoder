@@ -103,7 +103,7 @@ internal fun AiMarkdown(
             document = withContext(Dispatchers.Default) { AiMarkdownCache.parse(source) }
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (sourceLimited) {
             Text(stringResource(R.string.ai_markdown_partial, preview.length, text.length),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -123,7 +123,7 @@ internal fun AiMarkdown(
                     } finally { pressed = false }
                 }
             }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     (heldDocument ?: document)?.let { root ->
                         val blocks = AiMarkdownDocument.children(root)
                         val live = LocalTextArrival.current && heldDocument == null

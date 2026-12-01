@@ -53,7 +53,7 @@ class AiComposerUsageUiDeviceTest {
         var workbench: Workbench? = null
         try {
             AiDeviceTest.Fixture(isolated, timeoutSeconds = 90, responseOnly = true, readTimeoutSeconds = 60).use { fixture ->
-                val model = "fixture-mobile-coder"
+                val model = "fixture-mobile-coder-with-a-long-name"
                 withContext(Dispatchers.IO) {
                     val active = requireNotNull(fixture.config.catalog().active)
                     fixture.config.saveProfile(AiModelDraft(active.id, "本地界面测试", active.endpoint, model, null,
@@ -104,6 +104,16 @@ class AiComposerUsageUiDeviceTest {
                     assertFalse(has("部分请求未提供用量或已超出保留范围"))
                     assertModelRow(model)
                     capture(dark, "completed-large-usage")
+                    nodes { all -> all.first {
+                        context.getString(R.string.ai_switch_model) in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                    }.config[SemanticsActions.OnClick].action!!.invoke() }
+                    val modelSummary = context.getString(R.string.ai_composer_model_state,
+                        context.getString(R.string.ai_composer_thinking_effort, context.getString(R.string.ai_effort_high)), "1M")
+                    await("Secondary model settings remain available in the picker") { has(modelSummary) }
+                    capture(dark, "model-details")
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    await("Model picker dismissed") { !has(modelSummary) }
+
 
                     // Start a separate conversation so a prior completed footer cannot mask a live one.
                     withContext(Dispatchers.Main) { wb.ai.conversation() }
@@ -211,20 +221,12 @@ class AiComposerUsageUiDeviceTest {
         }) { "Model button keeps both the full model name and its thinking/context summary" }
         assertTrue("Model button remains a touchable action", modelButton.config.getOrNull(SemanticsActions.OnClick) != null)
         val name = all.single { text(it) == model }
-        val thinking = all.single { text(it) == context.getString(R.string.ai_effort_high) }
-        val window = all.single { text(it) == "1M" }
-        listOf(name, thinking, window).forEach { node ->
-            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-            assertTrue("Model field exposes its text layout", layouts.isNotEmpty())
-            layouts.forEach { assertEquals("Model fields stay on one line", 1, it.lineCount) }
-            assertTrue("Field stays inside the touch action", node.boundsInWindow.right <= modelButton.boundsInWindow.right)
-            assertTrue("Three fields share the same baseline row",
-                kotlin.math.abs(name.boundsInWindow.center.y - node.boundsInWindow.center.y) < 5)
-        }
-        assertFalse("Visible metadata does not include explanatory labels", all.any {
-            text(it).contains("上下文 1M Token")
-        })
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        name.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        assertTrue("Model field exposes its text layout", layouts.isNotEmpty())
+        layouts.forEach { assertEquals("Long model name stays on one line", 1, it.lineCount) }
+        assertTrue("Model field stays inside the touch action", name.boundsInWindow.right <= modelButton.boundsInWindow.right)
+        assertFalse("Secondary settings leave room for the model name", all.any { text(it) == summary || text(it) == "1M" })
 
     }
     @Composable private fun Theme(dark: Boolean, content: @Composable () -> Unit) {
