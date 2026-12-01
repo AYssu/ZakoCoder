@@ -779,4 +779,10 @@
     <string name="ai_child_progress">%1$s · %2$s · %3$d 轮 · %4$d 次工具 · %5$d 次读取异常</string>
 
     <string name="workbench_input_error">输入内容有误</string>
+    <string name="bundle_codex">Codex CLI</string>
+    <string name="bundle_codex_description">在 Ubuntu 终端使用 Codex，按需安装完整工具包</string>
+    <string name="codex_storage_required">安装 Codex 需要至少 1 GiB 可用空间。</string>
+    <string name="codex_install_details">从 OpenAI 官方 GitHub Release 下载 Codex CLI 0.172.0 完整包（约 200 MB），校验 SHA-256 后安装；支持断点续传，需至少 1 GiB 可用空间，无需 Node.js 或 npm。不会导入应用模型配置或覆盖 Codex 账号配置。</string>
+    <string name="codex_terminal_help">安装后新建 Ubuntu 终端，运行 codex login 登录，或在 Ubuntu 内自行配置 Codex API，然后运行 codex。已有启动文件会保留备份。PRoot 不是安全沙箱；若 Codex 报沙箱不受支持，请按其提示自行确认运行策略，应用不会自动关闭沙箱。</string>
+    <string name="managed_tool_repair">将检查并安装所选完整工具包，保留已有配置。</string>
 </resources>

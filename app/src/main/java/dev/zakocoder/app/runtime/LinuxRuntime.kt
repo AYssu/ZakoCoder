@@ -346,7 +346,7 @@ class LinuxRuntime(private val context: Context, private val proxyCredentials: (
         val flutterReady = architecture == RuntimeArchitecture.Arm64 && flutterMarker.isFile &&
             flutterMarker.length() == FlutterToolchain.VERSION.length + 1L && flutterMarker.readText().trim() == FlutterToolchain.VERSION
         val path = listOf(settings.additionalPath, if (flutterReady) FlutterToolchain.PATH else "", if (androidReady) AndroidToolchain.PATH else "",
-            if (ndkReady) AndroidNdkToolchain.PATH else "", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+            if (ndkReady) AndroidNdkToolchain.PATH else "", CodexToolchain.PATH, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
             .filter(String::isNotEmpty).joinToString(":")
         // HTTP exports http_proxy/https_proxy; SOCKS5 exports only ALL_PROXY (never a fake http_proxy).
         // The guest ALL_PROXY URL carries URL-encoded SOCKS5 credentials: they are visible to every
