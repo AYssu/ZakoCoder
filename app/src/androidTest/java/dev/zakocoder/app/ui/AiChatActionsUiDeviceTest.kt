@@ -115,7 +115,7 @@ class AiChatActionsUiDeviceTest {
             assertFalse(confirmed)
             capture(dark, "retry")
             click(context.getString(R.string.ai_message_retry))
-            assertTrue(confirmed)
+            await("Explicit retry runs after the confirmation window exits") { confirmed }
         }
     }
     private fun capture(dark: Boolean, name: String) {

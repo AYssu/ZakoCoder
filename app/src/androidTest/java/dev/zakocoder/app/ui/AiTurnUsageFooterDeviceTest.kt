@@ -50,11 +50,11 @@ class AiTurnUsageFooterDeviceTest {
                 listOf(320, 360, 375, 414, 432, 680, 850, 1010).forEach { contentWidth ->
                     instrumentation.runOnMainSync { width = contentWidth }
                     await("Usage row at $contentWidth") { tag("ai-turn-usage-row") != null &&
-                        hasTag("ai-turn-usage-input") &&
+                        hasTag("ai-turn-usage-input") == (contentWidth >= 432) &&
                         hasTag("ai-turn-usage-duration") == (contentWidth >= 680) &&
                         hasTag("ai-turn-usage-cache") == (contentWidth >= 850) &&
                         hasTag("ai-turn-usage-summary") == (contentWidth >= 1010) }
-                    assertTrue("Phones retain output usage", hasTag("ai-turn-usage-output"))
+                    assertEquals("Phone details reserve room for total and context", contentWidth >= 432, hasTag("ai-turn-usage-output"))
                     capture("${if (night) "night" else "day"}-$contentWidth")
                     assertSingleLineEdges()
                 }
@@ -137,18 +137,32 @@ class AiTurnUsageFooterDeviceTest {
                 listOf(false, true).forEach { night ->
                     instrumentation.runOnMainSync { dark = night; selected = 1 }
                     await("Persisted first task remains visible") {
-                        textOfTag("ai-turn-usage-input").contains("83.12K") &&
-                            textOfTag("ai-turn-usage-output").contains("5.22K") &&
+                        textOfTag("ai-turn-usage-total").contains("88.34K") &&
                             "128000" in contextDescription() && "69%" in contextDescription()
                     }
                     capture("${if (night) "night" else "day"}-persisted-first-task")
+                    clickTag("ai-turn-usage-context")
+                    await("Persisted first task details retain both usage values") {
+                        textOfTag("ai-turn-usage-details").let { "83.12K" in it && "5.22K" in it }
+                    }
+                    capture("${if (night) "night" else "day"}-persisted-first-details")
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    await("First task details dismissed") { !hasTag("ai-turn-usage-details") }
+
                     instrumentation.runOnMainSync { selected = 2 }
                     await("Each task retains independent usage and capacity") {
-                        textOfTag("ai-turn-usage-input").contains("4K") &&
-                            textOfTag("ai-turn-usage-output").contains("200") &&
+                        textOfTag("ai-turn-usage-total").contains("4.2K") &&
                             "1000000" in contextDescription() && "1%" in contextDescription()
                     }
                     capture("${if (night) "night" else "day"}-persisted-second-task")
+                    clickTag("ai-turn-usage-context")
+                    await("Second task details keep their own input and output") {
+                        textOfTag("ai-turn-usage-details").let { "4K" in it && "200" in it }
+                    }
+                    capture("${if (night) "night" else "day"}-persisted-second-details")
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    await("Second task details dismissed") { !hasTag("ai-turn-usage-details") }
+
                 }
             }
         }

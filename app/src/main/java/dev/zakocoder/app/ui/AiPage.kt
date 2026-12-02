@@ -184,7 +184,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     Text(state.conversations.firstOrNull { it.id == state.conversationId }?.title?.trim()?.takeIf { it.isNotBlank() } ?: stringResource(R.string.ai_conversation),
                         modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = 16.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(project?.name ?: stringResource(R.string.select_project), maxLines = 1,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
@@ -759,10 +759,10 @@ internal fun AiMessage(entry: dev.zakocoder.app.ai.AiEntry, projectId: String?, 
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
                 if (visibleUserText.isEmpty()) WorkbenchIconButton(onClick = { actions = true }) {
                     WorkbenchIcon(Glyph.More, description = stringResource(R.string.ai_message_actions))
-                } else Surface(onClick = { actions = true }, shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                } else Surface(onClick = { actions = true }, shape = RoundedCornerShape(12.dp, 12.dp, 4.dp, 12.dp),
                     color = if (LocalWorkbenchDark.current) androidx.compose.ui.graphics.Color(0xFF1C2636) else androidx.compose.ui.graphics.Color(0xFFE9ECF2), modifier = Modifier.widthIn(max = minOf(maxWidth * .84f, 420.dp))) {
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        if (visibleUserText.isNotEmpty()) Text(userPreview, Modifier.padding(horizontal = 14.dp, vertical = 11.dp), fontSize = 12.sp, lineHeight = 18.sp)
+                        if (visibleUserText.isNotEmpty()) Text(userPreview, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), fontSize = 12.sp, lineHeight = 18.sp)
                     }
                 }
                 MessageCopyPopup(expanded = actions, onDismiss = { actions = false },
