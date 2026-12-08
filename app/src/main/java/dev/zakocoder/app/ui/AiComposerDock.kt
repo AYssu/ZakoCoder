@@ -47,10 +47,10 @@ internal fun AiComposerDock(
     val border = if (dark) Color(0xFF2D343D) else Color(0xFFE3E7ED)
     val text = if (dark) Color(0xFFE6EDF7) else MaterialTheme.colorScheme.onSurface
     val hint = if (dark) Color(0xFF8D98A5) else MaterialTheme.colorScheme.onSurfaceVariant
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = surface,
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = surface,
         border = BorderStroke(1.dp, border)) {
         Column(Modifier.padding(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
-            val fieldModifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 28.dp)
+            val fieldModifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 24.dp)
                 .composerFocusTarget(focusDismissState)
             val style = LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 18.sp, color = text)
             val decoration: @Composable (@Composable () -> Unit) -> Unit = { field ->
@@ -70,8 +70,8 @@ internal fun AiComposerDock(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorator = TextFieldDecorator { field -> decoration(field) })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                WorkbenchIconButton(onClick = onAttach, enabled = attachEnabled, modifier = Modifier.width(44.dp).height(48.dp)) {
-                    WorkbenchIcon(Glyph.Add, Modifier.offset(x = 4.dp).size(24.dp), description = stringResource(R.string.ai_context_attach),
+                WorkbenchIconButton(onClick = onAttach, enabled = attachEnabled, modifier = Modifier.size(48.dp)) {
+                    WorkbenchIcon(Glyph.Add, Modifier.size(20.dp), description = stringResource(R.string.ai_context_attach),
                         tint = if (attachEnabled) hint else hint.copy(alpha = .38f))
                 }
                 configuration()

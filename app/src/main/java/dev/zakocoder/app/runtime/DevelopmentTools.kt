@@ -14,6 +14,7 @@ object DevelopmentTools {
         DevelopmentTool("bash", "bash --version", emptyList()),
         DevelopmentTool("zsh", "zsh --version", listOf("zsh")),
         DevelopmentTool("git", "git --version", listOf("git", "ca-certificates", "curl")),
+        DevelopmentTool("codex", CodexToolchain.PROBE, CodexToolchain.packages),
         DevelopmentTool("node", "node --version", listOf("nodejs")),
         DevelopmentTool("npm", "npm --version", listOf("npm", "curl", "ca-certificates")),
         DevelopmentTool("python", "python3 --version", listOf("python3")),

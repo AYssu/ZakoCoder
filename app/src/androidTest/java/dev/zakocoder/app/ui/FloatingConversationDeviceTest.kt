@@ -59,7 +59,7 @@ class FloatingConversationDeviceTest {
         return result.get()
     }
     private fun bubbleBounds(): Rect = nodes { all ->
-        val label = all.single { it.config.getOrNull(SemanticsProperties.Text)?.any { it.text == context.getString(R.string.floating_short) } == true }
+        val label = all.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(context.getString(R.string.floating_title)) == true }
         val root = generateSequence(label) { it.parent }.last()
         root.boundsInRoot.translate(requireNotNull(offsets[label]))
     }
@@ -93,11 +93,11 @@ class FloatingConversationDeviceTest {
             try {
                 main { assertTrue(wb.setFloatingConversation(true)) }
                 await { wb.state.value.backgroundServiceRunning }
-                ui.await("Service-owned overlay") { ui.has(context.getString(R.string.floating_short)) }
+                ui.await("Service-owned overlay") { ui.has(context.getString(R.string.floating_title)) }
                 shell("input keyevent 3")
                 delay(500)
                 assertTrue(wb.state.value.backgroundServiceRunning)
-                tap(context.getString(R.string.floating_short))
+                tap(context.getString(R.string.floating_title))
                 ui.await("Service-owned expanded overlay") { ui.has(context.getString(R.string.floating_title)) }
                 ui.capture("floating/service-background")
                 tap(context.getString(R.string.floating_close))
@@ -136,38 +136,65 @@ class FloatingConversationDeviceTest {
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { activity -> activity.setContent { Text("Overlay fixture background") } }
                     main { assertTrue(wb.floating.enable()); wb.floating.attach(host) }
-                    ui.await("Real overlay bubble") { ui.has(context.getString(R.string.floating_short)) }
+                    ui.await("Real overlay bubble") { ui.has(context.getString(R.string.floating_title)) }
                     shell("input keyevent 3")
                     for (night in listOf(false, true)) {
                         shell("cmd uimode night ${if (night) "yes" else "no"}")
                         await { (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
-                        tap(context.getString(R.string.floating_short))
+                        ui.capture("floating/${if (night) "night" else "day"}-bubble")
+                        tap(context.getString(R.string.floating_title))
                         ui.await("Expanded background overlay") { ui.has(context.getString(R.string.floating_input)) }
                         assertTrue(wb.floating.state.value.expanded)
-                        val prompt = "${if (night) "night" else "day"} overlay generated request"
+                        if (!night) {
+                            ui.await("Empty conversation guidance") { ui.has(context.getString(R.string.floating_empty_title)) }
+                            ui.capture("floating/day-empty")
+                        }
+                        val prompt = "${if (night) "夜间" else "日间"}：帮我检查当前修改，并说明下一步怎么验证。"
                         nodes { all ->
                             val field = all.single { it.config.getOrNull(SemanticsActions.SetText) != null }
                             assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
                             assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(prompt)))
                         }
-                        f.enqueue("Generated overlay answer")
+                        ui.await("Entered draft is visible") {
+                            nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == prompt } }
+                        }
+                        if (!night) {
+                            tap(context.getString(R.string.floating_collapse))
+                            tap(context.getString(R.string.floating_title))
+                            ui.capture("floating/day-restored-draft")
+                            ui.await("Collapsed draft is restored") {
+                                nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == prompt } }
+                            }
+                            nodes { all ->
+                                val field = all.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                                assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
+                            }
+                        }
+                        f.enqueue("我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。")
                         main { assertFalse(wb.sendFloatingConversation("stale-owner", wb.ai.state.value.conversationId, "must not send")) }
                         assertNull(f.server.takeRequest(150, TimeUnit.MILLISECONDS))
+                        ui.await("Real IME is visible") {
+                            nodes { WindowInspector.getGlobalWindowViews().any { it.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true } }
+                        }
+                        // System IME visibility can precede Compose's inset animation and remeasure.
+                        if (!night) ui.await("Hide empty guidance after IME layout settles") {
+                            !ui.has(context.getString(R.string.floating_empty_title))
+                        }
                         ui.capture("floating/${if (night) "night" else "day"}-keyboard")
                         tap(context.getString(R.string.ai_send))
-                        await { !wb.ai.state.value.active && wb.ai.state.value.timeline.any { it.text == "Generated overlay answer" } }
+                        await { !wb.ai.state.value.active && wb.ai.state.value.timeline.any { it.text == "我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。" } }
                         assertEquals("", wb.ai.state.value.error)
                         val request = f.server.takeRequest(5, TimeUnit.SECONDS) ?: error("Missing overlay request")
                         assertTrue(request.body.readUtf8().contains(prompt))
                         ui.await("Reply is visibly inside the overlay after send") {
                             nodes { all ->
-                                val message = all.lastOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Generated overlay answer" } == true }
+                                val message = all.lastOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "我会先检查变更范围，再运行受影响的测试。完整的代码差异和工具确认可以回到应用查看。" } == true }
                                 message != null && message.boundsInWindow.height > 0f && message.boundsInWindow.width > 0f
                             }
                         }
                         ui.capture("floating/${if (night) "night" else "day"}-reply")
                         tap(context.getString(R.string.floating_collapse))
-                        ui.await("Collapsed") { !wb.floating.state.value.expanded && ui.has(context.getString(R.string.floating_short)) }
+                        ui.await("Collapsed") { !wb.floating.state.value.expanded && ui.has(context.getString(R.string.floating_title)) }
                         val before = bubbleBounds()
                         val start = before.center
                         val down = SystemClock.uptimeMillis()
@@ -183,7 +210,7 @@ class FloatingConversationDeviceTest {
                         assertTrue(docked.top >= 0)
                         ui.capture("floating/${if (night) "night" else "day"}-docked")
                     }
-                    tap(context.getString(R.string.floating_short))
+                    tap(context.getString(R.string.floating_title))
                     tap(context.getString(R.string.floating_close))
                     ui.await("Overlay removed") { !wb.floating.state.value.enabled && !ui.has(context.getString(R.string.floating_title)) }
                     main { assertFalse(wb.sendFloatingConversation(wb.ai.state.value.projectId, wb.ai.state.value.conversationId, "closed")) }

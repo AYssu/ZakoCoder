@@ -26,11 +26,15 @@ class RuntimeShellDeviceTest {
             runtime.root.mkdirs()
             for (shell in TerminalShell.entries) {
                 val command = runtime.command(null, AppSettings(proxy = "socks5://127.0.0.1:45669", terminalShell = shell), null)
+                assertTrue(command.arguments.single { it.startsWith("PATH=") }.substringAfter('=').split(':').contains("/root/.local/bin"))
                 assertTrue(command.arguments.contains("ALL_PROXY=socks5://fixture-user:fixture-pass@127.0.0.1:45669"))
                 assertTrue(command.arguments.contains("all_proxy=socks5://fixture-user:fixture-pass@127.0.0.1:45669"))
                 assertFalse(command.arguments.any { it.startsWith("http_proxy=") })
             }
             val direct = runtime.command(null, AppSettings(proxy = ""), null)
+            val script = runtime.command(null, AppSettings(additionalPath = "/opt/user/bin"), "true")
+            assertTrue(script.arguments.single { it.startsWith("PATH=") }.startsWith("PATH=/opt/user/bin:"))
+            assertTrue(script.arguments.single { it.startsWith("PATH=") }.split(':').contains("/root/.local/bin"))
             assertFalse(direct.arguments.any { it.startsWith("ALL_PROXY=") })
         } finally { withContext(Dispatchers.IO) { PrivateFiles.deleteTree(directory) } }
     }

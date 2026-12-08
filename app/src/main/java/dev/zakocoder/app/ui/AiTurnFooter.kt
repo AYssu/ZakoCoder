@@ -53,8 +53,8 @@ internal data class TurnUsageColors(val faint: Color, val secondary: Color, val 
 
 @Composable
 internal fun turnUsageColors(): TurnUsageColors = if (LocalWorkbenchDark.current)
-    TurnUsageColors(Color(0xFF77777E), Color(0xFFA0A0A8), Color(0xFFC6C6CD), Color(0xFFEDEDF0), Color(0xFF414147)) else
-    TurnUsageColors(Color(0xFFB7B7BD), Color(0xFF8A8A92), Color(0xFF4B4B52), Color(0xFF1C1C1F), Color(0xFFE2E2DD))
+    TurnUsageColors(Color(0xFFBDBDBD), Color(0xFFBDBDBD), Color(0xFFBDBDBD), Color(0xFFBDBDBD), Color(0xFF414147)) else
+    TurnUsageColors(Color(0xFF606060), Color(0xFF606060), Color(0xFF606060), Color(0xFF606060), Color(0xFFE2E2DD))
 
 @Composable
 internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifier) {
@@ -93,7 +93,7 @@ internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifi
         withStyle(SpanStyle(color = if (sum) colors.number else colors.secondary)) { append(symbol) }
         append(" ")
         withStyle(SpanStyle(color = if (sum) colors.strong else colors.number,
-            fontWeight = if (sum) FontWeight.SemiBold else FontWeight.Medium)) { append(value) }
+            fontWeight = FontWeight.Normal)) { append(value) }
         if (unit.isNotEmpty()) withStyle(SpanStyle(color = colors.faint)) { append(" $unit") }
     }
     fun detail(label: String, value: String) = buildAnnotatedString {
@@ -114,7 +114,7 @@ internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifi
         val gap = with(density) { rowGap.roundToPx() }
         val dividerWidth = with(density) { 11.dp.roundToPx() }
         val labelWidth = measured.measure(contextLabel, style = textStyle.copy(fontFamily = FontFamily.Default), maxLines = 1, softWrap = false).size.width
-        val percentageWidth = measured.measure(percentage, style = textStyle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, softWrap = false).size.width
+        val percentageWidth = measured.measure(percentage, style = textStyle.copy(fontWeight = FontWeight.Normal), maxLines = 1, softWrap = false).size.width
         val infoWidth = measured.measure("ⓘ", style = textStyle.copy(fontSize = 12.sp), maxLines = 1, softWrap = false).size.width
         val contextFullWidth = labelWidth + percentageWidth + infoWidth + with(density) { 43.dp.roundToPx() }
         val contextCompactWidth = percentageWidth + infoWidth + with(density) { 37.dp.roundToPx() }
@@ -122,7 +122,8 @@ internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifi
             maxWidth >= 1010.dp -> 5
             maxWidth >= 850.dp -> 4
             maxWidth >= 680.dp -> 3
-            else -> 2
+            maxWidth >= 432.dp -> 2
+            else -> 1
         }
         val compactTotalField = field("Σ", total, sum = true)
         fun tierWidth(tier: Int, compactContext: Boolean = false, tokenUnit: Boolean = true): Int =
@@ -132,11 +133,11 @@ internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifi
             (if (tier >= 3) textWidth(durationField) + dividerWidth + gap else 0) +
             (if (tier >= 4) textWidth(cacheField) + dividerWidth + gap else 0) +
             (if (tier >= 5) textWidth(summaryField) + dividerWidth + gap else 0)
-        // Keep both input/output on phones: remove a repeated unit, then the context
-        // label before sacrificing useful usage fields. Every candidate is measured.
-        val candidates = (requestedTier downTo 2).map { Triple(it, false, true) } + listOf(
-            Triple(2, false, false), Triple(2, true, false),
-            Triple(1, false, true), Triple(1, true, true), Triple(1, true, false))
+        // Phones show a quiet summary; exact input/output remain in the usage details.
+        // Wide layouts add fields only when every candidate fits on one line.
+        val candidates = (requestedTier downTo 2).map { Triple(it, false, true) } +
+            (if (requestedTier >= 2) listOf(Triple(2, false, false), Triple(2, true, false)) else emptyList()) +
+            listOf(Triple(1, false, true), Triple(1, true, true), Triple(1, true, false))
         val layout = candidates.firstOrNull { (tier, compact, unit) -> tierWidth(tier, compact, unit) <= available }
             ?: Triple(1, true, false)
         val (tier, compactContext, showTokenUnit) = layout
@@ -158,7 +159,7 @@ internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifi
                     .padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     UsageContextRing(context, colors, Modifier.size(17.dp))
                     if (!compactContext) Text(contextLabel, style = textStyle.copy(fontFamily = FontFamily.Default), color = colors.secondary, maxLines = 1, softWrap = false)
-                    Text(percentage, style = textStyle.copy(fontWeight = FontWeight.SemiBold), color = usageContextColor(context, colors), maxLines = 1, softWrap = false)
+                    Text(percentage, style = textStyle.copy(fontWeight = FontWeight.Normal), color = usageContextColor(context, colors), maxLines = 1, softWrap = false)
                     Text("ⓘ", style = textStyle.copy(fontSize = 12.sp), color = colors.faint, maxLines = 1)
                 }
                 if (expanded) AiTurnUsageDetails(usage, timing, context, summaryValue, colors) { expanded = false }

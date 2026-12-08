@@ -38,6 +38,7 @@ AI 会收到当前挂载状态和可用路径，通过已获批的命令访问�
 | 工具包 | 安装范围 |
 | --- | --- |
 | 基础／Git | Bash、Git、CA、curl |
+| Codex CLI | 可选官方 0.172.0 完整包，ARM64／x86_64；按需下载约 200 MB，需至少 1 GiB 可用空间，无需 Node.js／npm |
 | Node.js | nodejs、npm；当前保留系统 npm 并使用固定 npm 10.9.4 处理兼容性 |
 | Python | python3、pip、venv |
 | Go／Rust | golang-go／rustc、cargo |
@@ -53,6 +54,16 @@ AI 会收到当前挂载状态和可用路径，通过已获批的命令访问�
 项目识别为有界扫描，不执行清单。依赖计划检查根清单，支持 npm ci/install、独立 `.venv` 与 pip、go mod download、cargo fetch、Gradle wrapper dependencies；在没有 Ubuntu 时也可识别计划，执行仍要求环境就绪并确认 cwd 和脚本。项目或依赖安装脚本可能有副作用，不能当作纯下载。嵌套工程、Maven 和 C/C++ 系统依赖需明确手动处理。
 
 PRoot 硬链接模拟使用持久 `rootfs/.zakocoder-links`，统一将规范化路径传入 `PROOT_L2S_DIR`；新 PTY 和命令共用准备逻辑。该目录不随下载缓存清理，不自动修复历史断链，也不提供额外隔离。
+
+## Codex CLI 终端工具
+
+在「环境 → 工具包 → Codex CLI」选择安装并确认后，应用在 Ubuntu 内安装下载依赖，再从 OpenAI 官方 GitHub Release 获取 `rust-v0.172.0` 的 `codex-package-<target>.tar.gz` 完整包。下载支持有界重试与断点续传，固定大小和 SHA-256 校验成功后才解压；不是只复制 `codex` 单文件，也不增加 APK 内置二进制。
+
+保留官方布局：`/root/.codex/packages/standalone/releases/0.172.0-<target>`，`current` 指向该目录，`/root/.local/bin/codex` 和 `codex-code-mode-host` 指向对应启动文件。旧启动文件保留唯一命名备份；已有损坏或未知的固定版本目录不会自动删除，需用户移走后重试。完整归档缓存在 `/root/.cache/zakocoder/codex`，下载中断保留部分文件；取消不会回滚已安装的 APT 包。后续通过 Codex 自身更新到的完整安装可继续被检测识别。
+
+新终端及项目命令的 PATH 包含 `/root/.local/bin`；安装前已打开的终端需要重新创建。在终端执行 `codex --version`、`codex doctor` 检查，再运行 `codex login` 登录或自行在 Ubuntu 中配置兼容服务，最后运行 `codex`。安装器不读取、导入或改写 Codex 账号凭据及 `config.toml`，也不将 ZakoCoder 的模型配置传入 Codex。
+
+本功能仅提供终端工具安装与完整性／版本探测，不接管应用对话。探测就绪不代表已登录、模型可用或沙箱可运行；未配置账号/API 时由 Codex 提示。PRoot 不提供系统级安全隔离，其环境可能无法使用 Codex 的 bubblewrap 沙箱。应用不会自动设置无沙箱参数或改写审批策略；若出现相关错误，用户需根据 Codex 提示明确决定运行策略。来源、许可及固定摘要见[第三方说明](../THIRD_PARTY.md)。
 
 ## Flutter 开发环境
 
