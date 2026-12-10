@@ -16,7 +16,7 @@ test-core = "1.6.1"
 
 sora = "0.24.7"
 okhttp = "5.5.1"
-jsch = "2.28.8"
+jsch = "2.28.9"
 
 [libraries]
 libsu-core = { module = "com.github.topjohnwu.libsu:core", version = "6.0.0" }
