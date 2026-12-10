@@ -106,6 +106,10 @@ class AiLiveReasoningUiDeviceTest {
                 timeline = listOf(first, second)))
             val combined = "${first.reasoning}\n\n${second.reasoning}"
             fun capture(suffix: String) {
+                // Semantics can update before the compositor presents the new content.
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(600)
+                instrumentation.waitForIdleSync()
                 val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
                 try {
                     java.io.File(context.cacheDir, "ui-review/reasoning-groups/${if (dark) "night" else "day"}-$suffix.png")
