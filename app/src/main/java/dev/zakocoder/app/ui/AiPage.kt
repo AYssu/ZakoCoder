@@ -268,13 +268,13 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     revealRequest = revealedRequest?.requestId, highlightTool = highlightedEntry == entry.id, active = state.active && entry.turn == state.turn, entrances = toolEntrances.events) }
                 else if (displayActivity.preparation.containsKey(entry.id)) AiPreparationActivity(requireNotNull(displayActivity.preparation[entry.id]))
                 else if (entry.toolId == null) Column(Modifier.fillMaxWidth()) {
-                    AiMessage(entry, state.projectId, onProjectPath = { path -> state.projectId?.let { onProjectPath(it, path) } }, onLink = { link = it }, imageLoader = workbench.ai::imageThumbnail, onReadingInteraction = { readingPaused = true; follow = false }, animateOnMount = animateOnMount, reasoningStreaming = state.active && state.reasoningEntryId == entry.id, responseStreaming = state.active && state.timeline.lastOrNull { it.role == AiRole.Assistant && it.toolId == null }?.id == entry.id,
+                    AiMessage(entry, state.projectId, onProjectPath = { path -> state.projectId?.let { onProjectPath(it, path) } }, onLink = { link = it }, imageLoader = workbench.ai::imageThumbnail, onReadingInteraction = { readingPaused = true; follow = false }, animateOnMount = animateOnMount, reasoningStreaming = displayActivity.reasoningStreaming(state, entry.id), responseStreaming = state.active && state.timeline.lastOrNull { it.role == AiRole.Assistant && it.toolId == null }?.let { displayActivity.containsEntry(entry.id, it.id) } == true,
                         onReadingResume = { if (atBottom) { readingPaused = false; follow = true } },
                         onRetry = if (!state.active && state.questionContinuation == null && !state.restoring && !state.permissionsLoading && !state.permissionsSaving && !state.historyError && state.configured && state.timeline.any { it.turn == entry.turn && it.role == AiRole.User }) ({
                             retryTarget = state.timeline.first { it.turn == entry.turn && it.role == AiRole.User }; editingMessage = false
                         }) else null,
                         onEdit = if (entry.role == AiRole.User && !state.active && state.questionContinuation == null && !state.restoring && !state.permissionsLoading && !state.permissionsSaving && !state.historyError && state.configured) ({ retryTarget = entry; editingMessage = true }) else null,
-                        revealRequest = revealedRequest?.takeIf { it.entryId == entry.id }?.requestId,
+                        revealRequest = revealedRequest?.takeIf { displayActivity.containsEntry(entry.id, it.entryId) }?.requestId,
                         onQuote = if (!state.active && !state.restoring && state.questionContinuation == null && entry.text.isNotBlank()) ({
                             quotedMessage = entry.text.take(2000) + if (entry.text.length > 2000) "…" else ""
                             quotedTurn = entry.turn; quotedUser = entry.role == AiRole.User

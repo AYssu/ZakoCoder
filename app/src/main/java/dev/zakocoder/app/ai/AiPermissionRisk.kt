@@ -14,7 +14,7 @@ internal object AiPermissionRisks {
     internal fun classify(tool: AiTool, action: String = "", command: String = "", url: String = ""): AiPermissionRisk = when (tool) {
         AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles, AiTool.LoadSkill,
         AiTool.ListTerminals, AiTool.SearchMemory, AiTool.AskUser, AiTool.SetTaskMode,
-        AiTool.UpdatePlan, AiTool.DelegateReadOnly -> AiPermissionRisk.Read
+        AiTool.UpdatePlan, AiTool.DelegateReadOnly, AiTool.EnvironmentStatus -> AiPermissionRisk.Read
         // The controller resolves these paths without following links before admission.
         AiTool.WriteFile, AiTool.EditFile, AiTool.MakeDirectory -> AiPermissionRisk.WorkspaceWrite
         AiTool.RunCommand -> if (readCommand(command)) AiPermissionRisk.Read else AiPermissionRisk.Unknown

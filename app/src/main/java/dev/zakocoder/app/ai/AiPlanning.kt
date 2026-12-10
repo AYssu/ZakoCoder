@@ -7,7 +7,7 @@ import org.json.JSONObject
 internal object AiPlanning {
     private val allowed = setOf(AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles, AiTool.LoadSkill,
         AiTool.ReadCommandLog, AiTool.ListTerminals, AiTool.ReadTerminal, AiTool.DelegateReadOnly,
-        AiTool.AskUser, AiTool.UpdatePlan, AiTool.SearchMemory, AiTool.SetTaskMode)
+        AiTool.AskUser, AiTool.UpdatePlan, AiTool.SearchMemory, AiTool.SetTaskMode, AiTool.EnvironmentStatus)
     internal val sshReadActions = setOf("status", "list_files", "read_file")
     fun allows(tool: AiTool) = tool in allowed
     /** SSH is a mixed-action tool: never grant planning access to its whole catalog. */

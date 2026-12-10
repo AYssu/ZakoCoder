@@ -189,4 +189,94 @@ class AiConversationActivityTest {
         assertEquals(setOf("old-answer"), display.answerActionIds(state.copy(active = true)))
     }
 
+    @Test fun adjacentProviderReasoningSharesOneStableRowWithoutChangingHistory() {
+        val first = AiEntry("first", role = AiRole.Assistant, reasoning = "Inspect the implementation", turn = 1)
+        val second = first.copy(id = "second", reasoning = "Check the regression")
+        val state = AiState(turn = 1, timeline = listOf(first, second))
+        val display = aiDisplayActivity(state, emptySet())
+        assertEquals(listOf("first"), display.entries.map { it.id })
+        assertEquals("Inspect the implementation\n\nCheck the regression", display.entries.single().reasoning)
+        assertEquals(listOf(first, second), display.reasoning.getValue("first"))
+        assertEquals(listOf(first, second), state.timeline)
+        assertEquals("first", display.focusRow(state, "second"))
+        assertTrue(display.containsEntry("first", "second"))
+        assertEquals(setOf("first"), display.answerActionIds(state))
+    }
+
+    @Test fun reasoningRunCanEndInItsBodyButNeverAbsorbLaterReasoning() {
+        val first = AiEntry("first", role = AiRole.Assistant, reasoning = "First part", turn = 1)
+        val answer = first.copy(id = "answer", reasoning = "Second part", text = "Answer and a project/path.kt")
+        val later = first.copy(id = "later", reasoning = "A different section")
+        val state = AiState(turn = 1, timeline = listOf(first, answer, later))
+        val display = aiDisplayActivity(state, emptySet())
+        assertEquals(listOf("first", "later"), display.entries.map { it.id })
+        assertEquals(answer.text, display.entries.first().text)
+        assertEquals("First part\n\nSecond part", display.entries.first().reasoning)
+        assertEquals(later, display.entries.last())
+        assertEquals("first", display.focusRow(state, "answer"))
+        assertEquals(listOf(first, answer), display.reasoning.getValue("first"))
+    }
+
+    @Test fun reasoningNeverMergesAcrossBodyToolsUsersNoticesImagesOrTurns() {
+        val first = AiEntry("first", role = AiRole.Assistant, reasoning = "First part", turn = 1)
+        val last = first.copy(id = "last", reasoning = "Last part")
+        val boundaries = listOf(
+            AiEntry("body", text = "Visible answer", role = AiRole.Assistant, turn = 1),
+            entry("tool"),
+            AiEntry("user", text = "A correction", role = AiRole.User, turn = 1),
+            AiEntry("notice", text = "Important notice", turn = 1),
+        )
+        boundaries.forEach { boundary ->
+            val state = AiState(timeline = listOf(first, boundary, last))
+            val display = aiDisplayActivity(state, emptySet())
+            assertEquals("Boundary ${boundary.id}", state.timeline, display.entries)
+            assertTrue(display.reasoning.isEmpty())
+        }
+        val separateTurns = listOf(first, last.copy(turn = 2))
+        assertEquals(separateTurns, aiDisplayActivity(AiState(timeline = separateTurns), emptySet()).entries)
+        val withImage = first.copy(images = listOf(AiImageAttachment("00000000-0000-0000-0000-000000000001", "image.jpg", "image/jpeg", 1, 1, 4)))
+        assertEquals(listOf(withImage, last), aiDisplayActivity(AiState(timeline = listOf(withImage, last)), emptySet()).entries)
+        // A body already present on the first entry ends its section even if it has reasoning.
+        val finished = first.copy(text = "Finished answer")
+        assertEquals(listOf(finished, last), aiDisplayActivity(AiState(timeline = listOf(finished, last)), emptySet()).entries)
+    }
+
+    @Test fun groupedReasoningFollowsTheActualLiveSourceAndStopsWhenAnswerStarts() {
+        val first = AiEntry("first", role = AiRole.Assistant, reasoning = "First part", turn = 1)
+        val live = first.copy(id = "live", reasoning = "Live part")
+        val state = AiState(active = true, turn = 1, reasoningEntryId = "live", timeline = listOf(first, live))
+        val display = aiDisplayActivity(state, emptySet())
+        assertTrue(display.reasoningStreaming(state, "first"))
+        assertFalse(display.reasoningStreaming(state, "unrelated"))
+        assertFalse(display.reasoningStreaming(state.copy(active = false), "first"))
+        assertFalse(display.reasoningStreaming(state.copy(reasoningEntryId = null), "first"))
+        val answered = aiDisplayActivity(state.copy(timeline = listOf(first, live.copy(text = "Visible response"))), emptySet())
+        assertEquals(display.entries.single().id, answered.entries.single().id)
+        assertTrue(answered.containsEntry("first", "live"))
+        assertFalse(answered.reasoningStreaming(state.copy(reasoningEntryId = null), "first"))
+    }
+
+    @Test fun missingOrTruncatedReasoningAndInvisibleTransportDoNotLoseRetainedParts() {
+        val first = AiEntry("first", role = AiRole.Assistant, reasoningTruncated = true, turn = 1)
+        val emptyTransport = first.copy(id = "empty", reasoningTruncated = false)
+        val last = first.copy(id = "last", reasoning = "Retained public reasoning", reasoningTruncated = false)
+        val state = AiState(timeline = listOf(first, emptyTransport, last))
+        val display = aiDisplayActivity(state, emptySet())
+        assertEquals("Retained public reasoning", display.entries.single().reasoning)
+        assertTrue(display.entries.single().reasoningTruncated)
+        assertEquals(listOf(first, last), display.reasoning.getValue("first"))
+        assertEquals(3, state.timeline.size)
+    }
+
+    @Test fun completedToolsAfterGroupedReasoningStillPreventFinalAnswerActions() {
+        val first = AiEntry("first", role = AiRole.Assistant, reasoning = "First part", turn = 1)
+        val second = first.copy(id = "second", reasoning = "Second part")
+        val state = AiState(turn = 1, timeline = listOf(first, second, entry("read")), events = listOf(event("read")))
+        val display = aiDisplayActivity(state, emptySet())
+        assertEquals(listOf("first", "read"), display.entries.map { it.id })
+        assertTrue(display.answerActionIds(state).isEmpty())
+        assertEquals("first", display.focusRow(state, "second"))
+        assertEquals("read", display.focusRow(state, "read"))
+    }
+
 }

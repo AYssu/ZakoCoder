@@ -24,7 +24,16 @@ internal data class AiDisplayActivity(
     val entries: List<AiEntry>,
     val tools: Map<String, List<AiToolEvent>>,
     val preparation: Map<String, List<AiEntry>>,
+    /** Original provider entries; grouping never rewrites retained conversation history. */
+    val reasoning: Map<String, List<AiEntry>> = emptyMap(),
 )
+
+internal fun AiDisplayActivity.reasoningStreaming(state: AiState, entryId: String): Boolean =
+    state.active && state.reasoningEntryId != null &&
+        (state.reasoningEntryId == entryId || reasoning[entryId].orEmpty().any { it.id == state.reasoningEntryId })
+
+internal fun AiDisplayActivity.containsEntry(rowId: String, entryId: String): Boolean =
+    rowId == entryId || reasoning[rowId].orEmpty().any { it.id == entryId }
 
 /** A model reply followed by tools is progress, even when that reply contains body text. */
 internal fun AiDisplayActivity.finalAnswers(): Map<Int, AiEntry> = entries
@@ -42,6 +51,7 @@ internal fun AiDisplayActivity.focusRow(state: AiState, entryId: String): String
     val tool = state.timeline.firstOrNull { it.id == entryId }?.toolId
     return tools.entries.firstOrNull { (_, events) -> events.any { it.id == tool } }?.key
         ?: entries.firstOrNull { it.id == entryId }?.id
+        ?: reasoning.entries.firstOrNull { (_, parts) -> parts.any { it.id == entryId } }?.key
         ?: preparation.entries.firstOrNull { (_, notices) -> notices.any { it.id == entryId } }?.key
 }
 
@@ -50,8 +60,35 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
     val events = state.events.associateBy { it.id }
     // A tool-only response creates an empty assistant transport entry. It has no visible
     // content and must not split the adjacent operations into separate rows.
-    val timeline = state.timeline.filterNot { it.role == AiRole.Assistant && it.toolId == null &&
+    val visibleTimeline = state.timeline.filterNot { it.role == AiRole.Assistant && it.toolId == null &&
         it.text.isEmpty() && it.reasoning.isEmpty() && !it.reasoningTruncated && it.images.isEmpty() }
+    val reasoning = linkedMapOf<String, List<AiEntry>>()
+    val timeline = mutableListOf<AiEntry>()
+    var reasoningIndex = 0
+    fun hasReasoning(entry: AiEntry) = entry.role == AiRole.Assistant && entry.toolId == null &&
+        entry.images.isEmpty() && (entry.reasoning.isNotEmpty() || entry.reasoningTruncated)
+    while (reasoningIndex < visibleTimeline.size) {
+        val first = visibleTimeline[reasoningIndex]
+        val parts = mutableListOf(first)
+        var next = reasoningIndex + 1
+        if (hasReasoning(first)) {
+            // A body terminates the run. Its preceding reasoning can share the same card,
+            // but reasoning after that body belongs to a new section.
+            while (parts.last().text.isEmpty() && next < visibleTimeline.size) {
+                val candidate = visibleTimeline[next]
+                if (candidate.turn != first.turn || !hasReasoning(candidate)) break
+                parts += candidate
+                next++
+            }
+        }
+        timeline += if (parts.size == 1) first else {
+            reasoning[first.id] = parts
+            first.copy(text = parts.last().text,
+                reasoning = parts.map { it.reasoning }.filter { it.isNotEmpty() }.joinToString("\n\n"),
+                reasoningTruncated = parts.any { it.reasoningTruncated })
+        }
+        reasoningIndex = next
+    }
     val entries = mutableListOf<AiEntry>()
     val groups = linkedMapOf<String, List<AiToolEvent>>()
     val notices = linkedMapOf<String, List<AiEntry>>()
@@ -101,7 +138,7 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
         }
     }
     foldedPreparation.forEach(notices::remove)
-    return AiDisplayActivity(entries.filterNot { it.id in foldedPreparation }, groups, notices)
+    return AiDisplayActivity(entries.filterNot { it.id in foldedPreparation }, groups, notices, reasoning)
 }
 
 @Composable

@@ -13,6 +13,8 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
     MakeDirectory("make_directory", R.string.ai_tool_directory, R.string.ai_tool_directory_desc, true),
     RunCommand("run_command", R.string.ai_tool_run, R.string.ai_tool_run_desc, true),
     ReadCommandLog("read_command_log", R.string.ai_command_log_read, R.string.ai_command_log_read_desc),
+    EnvironmentStatus("environment_status", R.string.ai_environment_status, R.string.ai_environment_status_desc),
+    InstallEnvironment("install_environment", R.string.ai_environment_install, R.string.ai_environment_install_desc, true),
     ListTerminals("list_terminals", R.string.ai_terminal_list, R.string.ai_terminal_list_desc),
     ReadTerminal("read_terminal", R.string.ai_terminal_read, R.string.ai_terminal_read_desc),
     StartTerminal("start_terminal", R.string.ai_terminal_start, R.string.ai_terminal_start_desc, true),
@@ -50,11 +52,12 @@ internal fun AiPolicy.permission(tool: AiTool, risk: AiPermissionRisk): AiPermis
     }
 }
 
-/** Full Access skips app confirmations, never OS grants or an unavailable capability. */
+/** Full Access skips app tool confirmations; system authorizations remain independent. */
 internal fun AiPolicy.skipsToolApproval(tool: AiTool, taskGranted: Boolean, forceConfirmation: Boolean,
     risk: AiPermissionRisk? = null): Boolean {
     val effective = if (risk == null) permission(tool) else permission(tool, risk)
-    return effective != AiPermission.Deny && (yolo || (!forceConfirmation && (effective == AiPermission.Allow || taskGranted)))
+    return effective != AiPermission.Deny &&
+        (yolo || (!forceConfirmation && (effective == AiPermission.Allow || taskGranted)))
 }
 
 enum class AiToolStatus(val label: Int) {
