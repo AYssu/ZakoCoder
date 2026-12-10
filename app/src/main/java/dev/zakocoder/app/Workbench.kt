@@ -172,7 +172,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         permissionStore = aiPermissions, streamingCommand = ::executeAiCommand, history = aiHistory,
         projectCommandContext = { id -> projectTasks.modelContext(id, ai.state.value.policy.permission(dev.zakocoder.app.ai.AiTool.ReadFile) == dev.zakocoder.app.ai.AiPermission.Allow,
             editor.state.value.tabs.count { it.projectId == id && it.dirty }) + "\n" + runtime.sharedStorageContext() },
-        longCommand = ::executeRecordedAiCommand, terminalTool = ::executeAiTerminal, commandLog = projectTasks::logPage, restoreAvailable = { !mutable.value.busy && !projectTasksActive() },
+        longCommand = ::executeRecordedAiCommand, terminalTool = ::executeAiTerminal, environmentTool = ::executeAiEnvironment, commandLog = projectTasks::logPage, restoreAvailable = { !mutable.value.busy && !projectTasksActive() },
         prepareMcpTask = mcp::prepareTask,
         mcpTaskCatalog = mcp::taskCatalog,
         mcpPreview = { args ->
@@ -470,7 +470,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     private fun initializeBundledRuntimeIfNeeded() {
         if (!runtime.hasBundledImage || bundledEnvironmentPresent || !activityVisible || bundledInitializationAttempted ||
             mutable.value.loading || !mutable.value.onboarding.allowsBundledInitialization ||
-            mutable.value.installed || mutable.value.busy ||
+            mutable.value.installed || mutable.value.busy || aiActive() ||
             projectTasksActive() || git.state.value.busy) return
         bundledInitializationAttempted = true
         // installRuntime performs IO and refuses any existing rootfs, including unknown/old ones.
@@ -639,27 +639,46 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         }
     }
     private fun append(text: String) { mutable.update { it.copy(log = (it.log + text).takeLast(80000)) } }
+    /** Reservation and operation ownership stay on Main; manual and AI installation share this path. */
+    private fun reserveOperation(@androidx.annotation.StringRes title: Int, showProgress: Boolean, clearLog: Boolean = true): Boolean {
+        if (mutable.value.busy || mutable.value.loading || projectTasksActive() || git.state.value.busy) return false
+        mutable.update { it.copy(busy = true, showProgress = showProgress, operation = context.getString(title),
+            message = "", messageIsError = false, log = if (clearLog) "" else it.log) }
+        return true
+    }
     private fun run(@androidx.annotation.StringRes title: Int, foreground: Boolean = false, showProgress: Boolean = true, recheckTools: Boolean = false, block: suspend () -> Unit) {
-        if (mutable.value.busy || mutable.value.loading || projectTasksActive() || git.state.value.busy) return
-        mutable.update { it.copy(busy = true, showProgress = showProgress, operation = context.getString(title), message = "", messageIsError = false, log = "") }
-        operation = scope.launch {
-            val diagnostic = if (recheckTools) dev.zakocoder.app.diagnostics.DiagnosticId.create() else null
-            fun record(outcome: dev.zakocoder.app.diagnostics.DiagnosticOutcome) {
-                diagnostic?.let { id -> dev.zakocoder.app.diagnostics.DiagnosticEvents.get(context).record(
-                    dev.zakocoder.app.diagnostics.DiagnosticEvent(dev.zakocoder.app.diagnostics.DiagnosticStage.RuntimeInstall, outcome, id)) }
-            }
-            record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Started)
-            try {
-                if (recheckTools) { toolCheckJob?.cancelAndJoin(); toolCheckPending = true }
-                if (foreground) service()
-                block()
-                record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Succeeded)
-            }
-            catch (cancelled: CancellationException) { record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Cancelled); mutable.update { it.copy(message = context.getString(R.string.operation_cancelled)) }; throw cancelled }
-            catch (error: Exception) { record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Failed); android.util.Log.e("Workbench", "Operation failed: $title", error); mutable.update { it.copy(message = context.getString(R.string.operation_failed, error.message ?: error.javaClass.simpleName), messageIsError = true) } }
-            finally {
-                mutable.update { it.copy(busy = false) }; releaseService(); launchToolCheck()
-            }
+        if (recheckTools && aiActive()) return
+        if (!reserveOperation(title, showProgress)) return
+        operation = scope.launch { performOperation(title, foreground, recheckTools, propagateFailure = false, block = block) }
+    }
+    private suspend fun performOperation(@androidx.annotation.StringRes title: Int, foreground: Boolean,
+        recheckTools: Boolean, propagateFailure: Boolean, block: suspend () -> Unit) {
+        val diagnostic = if (recheckTools) dev.zakocoder.app.diagnostics.DiagnosticId.create() else null
+        fun record(outcome: dev.zakocoder.app.diagnostics.DiagnosticOutcome) {
+            diagnostic?.let { id -> dev.zakocoder.app.diagnostics.DiagnosticEvents.get(context).record(
+                dev.zakocoder.app.diagnostics.DiagnosticEvent(dev.zakocoder.app.diagnostics.DiagnosticStage.RuntimeInstall, outcome, id)) }
+        }
+        record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Started)
+        try {
+            if (recheckTools) { toolCheckJob?.cancelAndJoin(); toolCheckPending = true }
+            if (foreground) service()
+            block()
+            record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Succeeded)
+        } catch (cancelled: CancellationException) {
+            record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Cancelled)
+            mutable.update { it.copy(message = context.getString(R.string.operation_cancelled)) }
+            throw cancelled
+        } catch (error: Exception) {
+            record(dev.zakocoder.app.diagnostics.DiagnosticOutcome.Failed)
+            android.util.Log.e("Workbench", "Operation failed: $title", error)
+            mutable.update { it.copy(message = context.getString(R.string.operation_failed,
+                error.message ?: error.javaClass.simpleName), messageIsError = true) }
+            if (propagateFailure) throw error
+        } finally {
+            operation = null
+            mutable.update { it.copy(busy = false) }
+            releaseService()
+            launchToolCheck()
         }
     }
     private suspend fun persist(list: List<Project>, selected: String?, afterCommit: () -> Unit = {}, afterSave: () -> Unit = {}) {
@@ -906,8 +925,114 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         val name = withContext(Dispatchers.IO) { projects.export(id, tree) }
         mutable.update { it.copy(message = context.getString(R.string.export_done, name)) }
     }
+    private inline fun requireEnvironment(condition: Boolean, message: () -> String) {
+        if (!condition) throw dev.zakocoder.app.ai.AiTerminalException(message())
+    }
+    /** Invoked only after AiController's native tool authorization. */
+    private suspend fun executeAiEnvironment(projectId: String, arguments: org.json.JSONObject,
+        output: (String) -> Unit): String = withContext(Dispatchers.Main.immediate) {
+        val owner = ai.state.value
+        fun requireOwner() {
+            val current = ai.state.value
+            requireEnvironment(current.active && current.projectId == projectId && current.conversationId == owner.conversationId &&
+                current.turn == owner.turn && mutable.value.projects.any { it.id == projectId }) {
+                context.getString(R.string.ai_project_busy)
+            }
+        }
+        requireOwner()
+        val action = arguments.getString("action")
+        require(action == "status" || action == "install")
+        val request = if (action == "install") AiEnvironmentInstall.parse(arguments) else {
+            require(arguments.keys().asSequence().all { it == "action" })
+            null
+        }
+        val title = when {
+            request == null -> R.string.check_tools
+            request.installUbuntu -> R.string.install_runtime
+            else -> R.string.install_selected_bundles
+        }
+        if (!reserveOperation(title, showProgress = false, clearLog = request != null)) {
+            if (request == null) return@withContext AiEnvironmentCatalog.snapshot(runtime.abiName, null,
+                emptyList(), context::getString).toString()
+            throw dev.zakocoder.app.ai.AiTerminalException(context.getString(R.string.ai_project_busy))
+        }
+        operation = currentCoroutineContext()[Job]
+        var response: org.json.JSONObject? = null
+        val task = currentCoroutineContext()
+        val redactor = dev.zakocoder.app.ai.AiLogRedactor("")
+        val progress: (String) -> Unit = { text ->
+            task.ensureActive()
+            requireOwner()
+            val safe = redactor.clean(text)
+            append(safe)
+            output(safe)
+        }
+        performOperation(title, foreground = true, recheckTools = request != null, propagateFailure = true) {
+            // Joining the page's old detector avoids its stale result overwriting the fresh probe.
+            toolCheckJob?.cancelAndJoin()
+            requireOwner()
+            var snapshot = environmentSnapshotNow()
+            requireOwner()
+            if (request != null) {
+                fun missingIds() = AiEnvironmentCatalog.missing(request.bundleIds, mutable.value.bundleTools)
+                val missing = missingIds()
+                val alreadyReady = request.bundleIds - missing
+                requireEnvironment(missing.all { AiEnvironmentCatalog.supports(it, runtime.abiName) }) {
+                    context.getString(R.string.ai_environment_bundle_unsupported)
+                }
+                requireEnvironment("android" !in missing || request.acceptAndroidLicense) {
+                    context.getString(R.string.android_sdk_license_required)
+                }
+                // Complete the entire selection's preflight before even installing Ubuntu.
+                if (missing.isNotEmpty()) validateToolBundleInstall(missing, request.acceptAndroidLicense)
+                if (!mutable.value.installed) {
+                    requireEnvironment(request.installUbuntu) { context.getString(R.string.runtime_missing) }
+                    installRuntimeNow(output = progress)
+                    snapshot = environmentSnapshotNow()
+                }
+                requireOwner()
+                val remaining = missingIds()
+                if (remaining.isNotEmpty()) {
+                    installToolBundlesNow(remaining, request.acceptAndroidLicense, progress)
+                    snapshot = environmentSnapshotNow()
+                }
+                snapshot.put("already_ready_bundle_ids", org.json.JSONArray(alreadyReady.sorted()))
+                val verified = mutable.value.installed && request.bundleIds.all { id ->
+                    ToolBundles.status(ToolBundles.catalog.single { it.id == id }, mutable.value.bundleTools) == BundleStatus.Ready
+                }
+                snapshot.put("success", verified).put("requested_bundle_ids", org.json.JSONArray(request.bundleIds.sorted()))
+                if (!verified) snapshot.put("state", "incomplete")
+            }
+            requireOwner()
+            toolCheckPending = false
+            response = snapshot
+        }
+        requireNotNull(response).toString()
+    }
+    /** Same real probes and published checks as the environment page, with no shell supplied by AI. */
+    private suspend fun environmentSnapshotNow(): org.json.JSONObject {
+        val installed = withContext(Dispatchers.IO) { runtime.isInstalled() }
+        mutable.update { it.copy(installed = installed, checkingTools = installed, toolCheckError = "",
+            bundleTools = if (installed) it.bundleTools else emptyList(), tools = if (installed) it.tools else emptyList()) }
+        return try {
+            val checks = if (installed) probeToolsNow() else emptyList()
+            AiEnvironmentCatalog.snapshot(runtime.abiName, installed, checks, context::getString)
+                .put("ubuntu", org.json.JSONObject().put("installed", installed).put("bundled_image", runtime.hasBundledImage))
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            mutable.update { it.copy(bundleTools = emptyList(), tools = emptyList(),
+                toolCheckError = context.getString(R.string.tool_check_failed, error.message ?: error.javaClass.simpleName)) }
+            throw error
+        } finally { mutable.update { it.copy(checkingTools = false) } }
+    }
     fun installRuntime(offline: Uri? = null) = run(R.string.install_runtime, foreground = true, recheckTools = true) {
-        runtime.install(mutable.value.settings, offline) { status -> mutable.update { it.copy(operation = status) } }
+        installRuntimeNow(offline)
+    }
+    private suspend fun installRuntimeNow(offline: Uri? = null, output: (String) -> Unit = {}) {
+        runtime.install(mutable.value.settings, offline) { status ->
+            mutable.update { it.copy(operation = status) }
+            output(status + "\n")
+        }
         mutable.update { it.copy(installed = true, message = context.getString(R.string.runtime_ready)) }
     }
     private var toolCheckJob: Job? = null
@@ -926,12 +1051,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         mutable.update { it.copy(checkingTools = true, toolCheckError = "") }
         toolCheckJob = scope.launch {
             try {
-                val result = runtime.execute(DevelopmentTools.doctorScript(DevelopmentTools.catalog), null, mutable.value.settings, timeoutMillis = 60_000)
-                check(result.exitCode == 0) { result.output.takeLast(1000) }
-                val checks = DevelopmentTools.parse(result.output, DevelopmentTools.catalog)
-                mutable.update { state -> state.copy(bundleTools = checks, tools = checks.filter { check ->
-                    DevelopmentTools.required(state.project?.kinds.orEmpty()).any { it.id == check.id }
-                }, toolCheckRevision = state.toolCheckRevision + 1) }
+                probeToolsNow()
             } catch (_: TimeoutCancellationException) {
                 mutable.update { it.copy(toolCheckError = context.getString(R.string.tool_check_timeout)) }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -944,68 +1064,92 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
             }
         }
     }
+    private suspend fun probeToolsNow(): List<ToolCheck> {
+        val result = runtime.execute(DevelopmentTools.doctorScript(DevelopmentTools.catalog), null,
+            mutable.value.settings, timeoutMillis = 60_000)
+        check(result.exitCode == 0) { result.output.takeLast(1000) }
+        val checks = DevelopmentTools.parse(result.output, DevelopmentTools.catalog)
+        mutable.update { state -> state.copy(bundleTools = checks, tools = checks.filter { check ->
+            DevelopmentTools.required(state.project?.kinds.orEmpty()).any { it.id == check.id }
+        }, toolCheckError = "", toolCheckRevision = state.toolCheckRevision + 1) }
+        return checks
+    }
     fun installToolBundles(ids: Set<String>, acceptAndroidLicense: Boolean = false) = run(R.string.install_selected_bundles, foreground = true, recheckTools = true) {
-        check(mutable.value.installed)
+        installToolBundlesNow(ids, acceptAndroidLicense)
+    }
+    private suspend fun validateToolBundleInstall(ids: Set<String>, acceptAndroidLicense: Boolean): Boolean {
+        require(ids.isNotEmpty())
         val selectedTools = ids.flatMap { id -> ToolBundles.catalog.single { it.id == id }.tools }.toSet()
-        if ("codex" in ids) require(withContext(Dispatchers.IO) { runtime.freeBytes() } >= 1024L * 1024 * 1024) {
+        if ("lsp-kotlin" in ids) requireEnvironment(runtime.abiName == "arm64-v8a") {
+            context.getString(R.string.ai_environment_bundle_unsupported)
+        }
+        if ("codex" in ids) requireEnvironment(withContext(Dispatchers.IO) { runtime.freeBytes() } >= 1024L * 1024 * 1024) {
             context.getString(R.string.codex_storage_required)
         }
         val installFlutter = "flutter" in ids || "flutter" in selectedTools &&
             mutable.value.bundleTools.none { it.id == "flutter" && it.status == ToolStatus.Ready }
-        if (ids.any { it == "android" || it == "android-ndk" }) runtime.requireAndroidToolchainSupport()
+        if (ids.any { it == "android" || it == "android-ndk" }) requireEnvironment(runtime.abiName == "arm64-v8a") {
+            context.getString(R.string.android_toolchain_abi_unsupported)
+        }
         if (installFlutter) {
-            runtime.requireFlutterToolchainSupport()
-            require(withContext(Dispatchers.IO) { runtime.freeBytes() } >= 8L * 1024 * 1024 * 1024) {
+            requireEnvironment(runtime.abiName == "arm64-v8a") { context.getString(R.string.flutter_toolchain_abi_unsupported) }
+            requireEnvironment(withContext(Dispatchers.IO) { runtime.freeBytes() } >= 8L * 1024 * 1024 * 1024) {
                 context.getString(R.string.flutter_toolchain_storage_required)
             }
         }
-        require("android" !in ids || acceptAndroidLicense) { context.getString(R.string.android_sdk_license_required) }
-        if ("android" in ids) require(withContext(Dispatchers.IO) {
+        requireEnvironment("android" !in ids || acceptAndroidLicense) { context.getString(R.string.android_sdk_license_required) }
+        if ("android" in ids) requireEnvironment(withContext(Dispatchers.IO) {
             AndroidToolchain.supportsProxy(settingsRepository.proxyForRuntime())
         }) { context.getString(R.string.android_authenticated_proxy_unsupported) }
         val androidPackages = ids.count { it == "android" || it == "android-ndk" }
-        if (androidPackages > 0) require(withContext(Dispatchers.IO) { runtime.freeBytes() } >= androidPackages * 3L * 1024 * 1024 * 1024) {
+        if (androidPackages > 0) requireEnvironment(withContext(Dispatchers.IO) { runtime.freeBytes() } >= androidPackages * 3L * 1024 * 1024 * 1024) {
             context.getString(R.string.android_toolchain_storage_required, androidPackages * 3)
         }
         if ("android-ndk" in ids && "android" !in ids) {
             val sdk = runtime.execute(AndroidToolchain.PROBE, null, mutable.value.settings, output = ::append)
-            check(sdk.exitCode == 0) { context.getString(R.string.android_ndk_sdk_required) }
+            requireEnvironment(sdk.exitCode == 0) { context.getString(R.string.android_ndk_sdk_required) }
         }
+        return installFlutter
+    }
+    private suspend fun installToolBundlesNow(ids: Set<String>, acceptAndroidLicense: Boolean,
+        output: (String) -> Unit = ::append) {
+        check(mutable.value.installed)
+        val installFlutter = validateToolBundleInstall(ids, acceptAndroidLicense)
         val packages = ToolBundles.packages(ids, mutable.value.bundleTools)
         if (packages.isNotEmpty()) {
-            val result = runtime.execute(DevelopmentTools.installScript(packages), null, mutable.value.settings, output = ::append)
-            append(context.getString(R.string.command_exit, result.exitCode))
+            val result = runtime.execute(DevelopmentTools.installScript(packages), null, mutable.value.settings, output = output)
+            output(context.getString(R.string.command_exit, result.exitCode))
             check(result.exitCode == 0) { context.getString(R.string.command_failed, result.exitCode) }
         }
         if ("android" in ids) {
             val script = withContext(Dispatchers.IO) { context.assets.open("android-build/install.sh").bufferedReader().use { it.readText() } }
-            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 90 * 60 * 1000L, output = ::append)
-            append(context.getString(R.string.command_exit, result.exitCode))
+            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 90 * 60 * 1000L, output = output)
+            output(context.getString(R.string.command_exit, result.exitCode))
             check(result.exitCode == 0) { context.getString(R.string.command_failed, result.exitCode) }
         }
         if ("codex" in ids) {
             val script = withContext(Dispatchers.IO) { context.assets.open("codex/install.sh").bufferedReader().use { it.readText() } }
-            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 45 * 60 * 1000L, output = ::append)
-            append(context.getString(R.string.command_exit, result.exitCode))
+            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 45 * 60 * 1000L, output = output)
+            output(context.getString(R.string.command_exit, result.exitCode))
             check(result.exitCode == 0) { context.getString(R.string.command_failed, result.exitCode) }
         }
         if (installFlutter) {
             val script = withContext(Dispatchers.IO) { context.assets.open("flutter-build/install.sh").bufferedReader().use { it.readText() } }
-            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 90 * 60 * 1000L, output = ::append)
-            append(context.getString(R.string.command_exit, result.exitCode))
+            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 90 * 60 * 1000L, output = output)
+            output(context.getString(R.string.command_exit, result.exitCode))
             check(result.exitCode == 0) { context.getString(R.string.command_failed, result.exitCode) }
         }
         if ("android-ndk" in ids) {
             val script = withContext(Dispatchers.IO) { context.assets.open("android-build/install-ndk.sh").bufferedReader().use { it.readText() } }
-            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 90 * 60 * 1000L, output = ::append)
-            append(context.getString(R.string.command_exit, result.exitCode))
+            val result = runtime.execute(script, null, mutable.value.settings, timeoutMillis = 90 * 60 * 1000L, output = output)
+            output(context.getString(R.string.command_exit, result.exitCode))
             check(result.exitCode == 0) { context.getString(R.string.command_failed, result.exitCode) }
         }
         for (server in dev.zakocoder.app.editor.lsp.LspServer.entries) {
             if (server.bundleId in ids) {
                 val result = runtime.execute(server.installScript, null, mutable.value.settings,
-                    timeoutMillis = 30 * 60 * 1000L, output = ::append)
-                append(context.getString(R.string.command_exit, result.exitCode))
+                    timeoutMillis = 30 * 60 * 1000L, output = output)
+                output(context.getString(R.string.command_exit, result.exitCode))
                 check(result.exitCode == 0) { context.getString(R.string.command_failed, result.exitCode) }
             }
         }

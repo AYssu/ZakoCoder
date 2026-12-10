@@ -14,7 +14,11 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.ai.AiEntry
 import dev.zakocoder.app.ai.AiRole
+import dev.zakocoder.app.ai.AiState
+import dev.zakocoder.app.ui.AiMessage
 import dev.zakocoder.app.ui.AiReasoningContent
+import dev.zakocoder.app.ui.aiDisplayActivity
+import dev.zakocoder.app.ui.reasoningStreaming
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -90,6 +94,66 @@ class AiLiveReasoningUiDeviceTest {
                 await("Next round opens independently in dark=$dark") { has("next round") }
                 instrumentation.runOnMainSync { streaming.value = false }
                 await("Reasoning-only finish collapses in dark=$dark") { !has(context.getString(R.string.ai_reasoning_copy)) }
+            }
+        }
+    }
+
+    @Test(timeout = 120000) fun adjacentReasoningHasOneLiveCardRetainsItsBodyAndCopiesAllPartsInBothThemes() {
+        listOf(false, true).forEach { dark ->
+            val first = AiEntry("first-$dark", role = AiRole.Assistant, reasoning = "先检查当前实现。", turn = 1)
+            val second = first.copy(id = "second-$dark", reasoning = "再验证相关回归。")
+            val state = mutableStateOf(AiState(active = true, turn = 1, reasoningEntryId = second.id,
+                timeline = listOf(first, second)))
+            val combined = "${first.reasoning}\n\n${second.reasoning}"
+            fun capture(suffix: String) {
+                // Semantics can update before the compositor presents the new content.
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(600)
+                instrumentation.waitForIdleSync()
+                val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                try {
+                    java.io.File(context.cacheDir, "ui-review/reasoning-groups/${if (dark) "night" else "day"}-$suffix.png")
+                        .apply { parentFile!!.mkdirs() }.outputStream().use {
+                            assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                        }
+                } finally { bitmap.recycle() }
+            }
+            warmDeviceActivity()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity -> activity.setContent {
+                    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+                        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            Column(Modifier.widthIn(max = 360.dp).padding(16.dp)) {
+                                val display = aiDisplayActivity(state.value, emptySet())
+                                display.entries.forEach { entry -> key(entry.id) {
+                                    AiMessage(entry, null, {}, {}, reasoningStreaming = display.reasoningStreaming(state.value, entry.id), showActions = false)
+                                } }
+                            }
+                        }
+                    }
+                } }
+                await("Merged public reasoning is live in dark=$dark") { has(combined) }
+                assertEquals(1, nodes { all -> all.count { text(it) == context.getString(R.string.ai_reasoning_in_progress) } })
+                capture("streaming")
+                instrumentation.runOnMainSync {
+                    state.value = state.value.copy(reasoningEntryId = null,
+                        timeline = listOf(first, second.copy(text = "验证完成，保留原始消息与工具记录。")))
+                }
+                await("Body starts and closes the shared card in dark=$dark") {
+                    !has(context.getString(R.string.ai_reasoning_copy)) && has("验证完成，保留原始消息与工具记录。")
+                }
+                assertFalse(has(combined))
+                assertEquals(1, nodes { all -> all.count { text(it) == context.getString(R.string.ai_reasoning_title) } })
+                click(context.getString(R.string.ai_reasoning_title))
+                await("All merged fragments remain readable in dark=$dark") { has(combined) }
+                click(context.getString(R.string.ai_reasoning_copy))
+                val copied = AtomicReference<String>()
+                instrumentation.runOnMainSync {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    copied.set(clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                }
+                assertEquals(combined, copied.get())
+                capture("expanded-with-answer")
             }
         }
     }

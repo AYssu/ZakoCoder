@@ -344,7 +344,15 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
                     setText(document.content, true, null)
                     setLineSeparator(if (document.baseline.text.contains("\r\n")) LineSeparator.CRLF else if (document.baseline.text.contains('\r') && !document.baseline.text.contains('\n')) LineSeparator.CR else LineSeparator.LF)
                     setSelection(document.line.coerceAtMost(lineCount - 1), document.column.coerceAtMost(text.getColumnCount(document.line.coerceAtMost(lineCount - 1))))
-                    subscribeEvent(PublishSearchResultEvent::class.java) { _, _ -> matches = if (searcher.hasQuery()) searcher.matchedPositionCount else 0 }
+                    subscribeEvent(PublishSearchResultEvent::class.java) { _, _ ->
+                        val source = this
+                        // Sora publishes before clearing its search worker; read the count afterward.
+                        source.post {
+                            if (editor === source && source.isAttachedToWindow) {
+                                matches = if (source.searcher.hasQuery()) source.searcher.matchedPositionCount else 0
+                            }
+                        }
+                    }
                     subscribeEvent(ContentChangeEvent::class.java) { _, _ -> controller.changed() }
                     subscribeEvent(SelectionChangeEvent::class.java) { event, _ ->
                         document.line = event.left.line; document.column = event.left.column

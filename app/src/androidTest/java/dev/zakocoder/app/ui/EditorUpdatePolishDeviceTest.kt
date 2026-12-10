@@ -90,6 +90,7 @@ class EditorUpdatePolishDeviceTest {
     private fun editor(scenario: ActivityScenario<MainActivity>): CodeEditor? {
         var result: CodeEditor? = null
         fun visit(view: View) {
+            if (!view.isShown) return
             if (view is CodeEditor) result = view
             if (view is ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
         }
@@ -163,8 +164,22 @@ class EditorUpdatePolishDeviceTest {
                     await("find is one row") { nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.TestTag) == "editor-search-bar" } } }
                     assertTrue(taggedHeight("editor-search-bar") <= 48.5f)
                     assertFalse("find has no replacement field", has(context.getString(R.string.editor_replacement)))
-                    setField(R.string.editor_find, "alpha")
-                    await("two matches found") { view.searcher.hasQuery() && view.searcher.matchedPositionCount == 2 }
+                    for ((query, count) in listOf("alpha" to 2, "beta" to 1, "missing" to 0, "alpha" to 2)) {
+                        setField(R.string.editor_find, query)
+                        await("native matches for $query: $count") {
+                            nodes { view.searcher.hasQuery() && view.searcher.matchedPositionCount == count }
+                        }
+                        await("displayed matches agree for $query: $count") { has(context.getString(R.string.editor_matches, count)) }
+                        await("next match availability agrees for $query") {
+                            nodes { all ->
+                                val actions = all.filter { context.getString(R.string.editor_next_match) in
+                                    it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+                                actions.isNotEmpty() && actions.any { node ->
+                                    generateSequence(node) { it.parent }.none { it.config.getOrNull(SemanticsProperties.Disabled) != null }
+                                } == (count > 0)
+                            }
+                        }
+                    }
                     capture("editor-find-${if (dark) "night" else "day"}")
                     click(context.getString(R.string.editor_next_match))
                     await("native match selected") { view.cursor.isSelected }

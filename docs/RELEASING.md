@@ -2,9 +2,11 @@
 
 仓库提供两个手动入口：**Build Debug APK** 保留开发测试包下载；**Publish Release** 用于维护者确认后的签名正式版或预发布。发布入口使用不可调试的 Release 构建及 R8，Debug 入口保留可调试构建，默认沿用仓库现有 CI Debug 证书，可选配置自己的签名；默认方式不是独立的长期正式发布密钥。无后缀的正式版设为 Latest，Beta／RC 必须标记为 **Pre-release**，不设为 Latest。常规提交和 PR 不自动发布。
 
-本次正式版为 `0.1.0`（versionCode `1005`），候选版为 `0.1.0-rc.1`（`1004`）；以实际发布结果为准。维护者已反馈完成 RC 验证并授权转正式版；未提供设备、场景和日志明细的部分不补写为自动化或专项验证通过。运行时源码与许可证、Release 构建、最终签名和设备检查分别记录，已有兼容性限制继续保留。
+当前默认基础版本为 `0.1.10`，实际发布状态、完整版本号与附件以 GitHub Releases 为准。运行时源码与许可证、Release 构建、最终签名和设备检查分别记录，已有兼容性限制继续保留。
 
 ## 首个正式版的发布决定
+
+首个正式版为 `0.1.0`（versionCode `1005`），候选版为 `0.1.0-rc.1`（`1004`）。本节保留首版发布时的决定，不代表后续版本已经完成发布或设备验收。维护者当时反馈完成 RC 验证并授权转正式版；未提供设备、场景和日志明细的部分不补写为自动化或专项验证通过。
 
 本次不新增产品功能，正式发布后优先处理问题修复、兼容适配、性能和交互优化。维护者选择继续沿用现有 CI Debug 证书，以保持现有同签名安装的升级身份；这不是建立了独立长期生产密钥。后续更换签名时必须另行评估覆盖升级并公开迁移方案，不以卸载或清除用户数据作为默认做法。
 
@@ -14,7 +16,7 @@
 
 RC 是准备转正式版的候选版本，必须标记 Pre-release，不设为 Latest。本阶段原则上不新增功能，主要进行问题修复、设备和工程适配、性能与交互优化，以及最终签名包的安装、升级和数据保留验收。有变更则递增 RC 序号与 versionCode，不覆盖既有标签和附件；验收通过后再决定正式版，不按时间自动转正。
 
-发布入口填写基础版本 `MAJOR.MINOR.PATCH`、`MAJOR.MINOR.PATCH-beta.N` 或 `MAJOR.MINOR.PATCH-rc.N`，默认 `0.1.7`。工作流在 patch 后直接拼接北京时间 `MMddHH`，再保留预发布后缀，例如 11 月 12 日 16 时生成 `0.1.2111216`、`0.1.2111216-beta.1` 或 `0.1.2111216-rc.1`；沿用既有 `betaRelease/betaVersion/betaVersionCode` 构建参数名以保持兼容。根据版本后缀决定正式版或预发布，构建与制品门槛均检查实际版本。RC 使用现有签名选择规则，不自动生成或更换证书；沿用 CI Debug 证书时仍须明确标注，正式发布前明确签名选择与升级限制。
+发布入口填写基础版本 `MAJOR.MINOR.PATCH`、`MAJOR.MINOR.PATCH-beta.N` 或 `MAJOR.MINOR.PATCH-rc.N`，默认 `0.1.10`。工作流在 patch 后直接拼接北京时间 `MMddHH`，再保留预发布后缀，例如 11 月 12 日 16 时生成 `0.1.2111216`、`0.1.2111216-beta.1` 或 `0.1.2111216-rc.1`；沿用既有 `betaRelease/betaVersion/betaVersionCode` 构建参数名以保持兼容。根据版本后缀决定正式版或预发布，构建与制品门槛均检查实际版本。RC 使用现有签名选择规则，不自动生成或更换证书；沿用 CI Debug 证书时仍须明确标注，正式发布前明确签名选择与升级限制。
 
 RC 需重点反馈：首次安装和覆盖升级后的项目/会话/草稿保留，环境安装与终端服务，AI 长任务/取消/恢复，文件审阅与恢复，Git 和按需 LSP，以及后台权限和不同厂商适配。缺陷通过 Issues 模板反馈，附版本、机型、复现和脱敏日志，不发送密钥或私人源码。
 
@@ -22,7 +24,7 @@ RC 需重点反馈：首次安装和覆盖升级后的项目/会话/草稿保留
 
 1. 选择已完成审查和相关 CI 的提交，核对 [CHANGELOG](../CHANGELOG.md)、[Beta 测试说明](BETA_TESTING.md)及[兼容性结果](ANDROID_COMPATIBILITY_RESULTS.md)。
 2. 确认已有 Actions Secret `ZAKOCODER_DEBUG_KEYSTORE_BASE64` 可用。默认沿用它签署发布包，无需新增 Secret；也可完整配置下方可选签名。所选密钥缺失或无效时失败，不临时生成替代密钥。
-3. 在 `main` 上打开 **Actions → Publish Release → Run workflow**：`version` 填基础版本（例如 `0.1.7`），工作流自动拼接构建时间；`version_code` 留空自动生成，也可显式填写大于历史全部发布版本的值；`target_ref` 为 `main` 或其祖先的完整提交 SHA。只有来自 `main` 的可信工作流可发布；历史 SHA 还必须保持 `.github/workflows/` 树与当前 `main` 完全一致，才允许自动创建标签。已有标签或 Release 会被拒绝，不覆盖历史附件。
+3. 在 `main` 上打开 **Actions → Publish Release → Run workflow**：`version` 填基础版本（例如 `0.1.10`），工作流自动拼接构建时间；`version_code` 留空自动生成，也可显式填写大于历史全部发布版本的值；`target_ref` 为 `main` 或其祖先的完整提交 SHA。只有来自 `main` 的可信工作流可发布；历史 SHA 还必须保持 `.github/workflows/` 树与当前 `main` 完全一致，才允许自动创建标签。已有标签或 Release 会被拒绝，不覆盖历史附件。
 4. 工作流校验仓库、执行 Release 构建及相关检查，先生成未签名 APK，再使用所选密钥签名。QA 通过后创建草稿 Release，上传并逐项下载回读校验 SHA-256，最后按版本后缀发布：正式版标为 Latest，Beta／RC 设为预发布且不标为 Latest。
 5. 工作流完成签名 R8 QA 的设备检查和制品一致性校验后，下载实际发布的 APK 与摘要复核。发布页面列出实际通过项、已知限制和未验证项，不能把 Debug 矩阵或 x86 QA 写成公开 ARM64 APK 真机验收。
 
@@ -39,7 +41,7 @@ Lite 按需下载或导入 Ubuntu；Full 在主 APK 内包含对应架构的 Ubu
 
 CI 仍强制从源码重建两种 ABI 的 PRoot / loader 并比对锁定摘要；本地默认复用仓库已验证的原生产物。发布还检查实际 APK 的单 ABI、edition 标记、Ubuntu 文件长度和 SHA-256、版本身份及相同签名。Lite / Full 的实际 x86_64 Release 包分别运行设备 UI smoke；同版 ARM64 包需通过代码/资源一致性比较，架构专属资源另按锁验证。这些检查不替代 ARM64 厂商真机和完整工具链验收。
 
-本地可指定 `-PdistributionEdition=lite|full`（默认 Lite）与 `-PcompatibilityAbis=arm64-v8a|x86_64`，保留 `:app:assembleDebug` / `:app:assembleRelease` 任务名。Full 构建首次需要获取校验后的 Ubuntu 包；离线缓存存在时复用。构建参数为 `-PbetaRelease=true -PbetaVersion=0.1.0 -PbetaVersionCode=1005`，未签名输出为后续签名的输入；不在 Gradle 中保存密钥。完整步骤以 [publish-beta.yml](../.github/workflows/publish-beta.yml) 和 `app/build.gradle.kts` 为准。
+本地可指定 `-PdistributionEdition=lite|full`（默认 Lite）与 `-PcompatibilityAbis=arm64-v8a|x86_64`，保留 `:app:assembleDebug` / `:app:assembleRelease` 任务名。Full 构建首次需要获取校验后的 Ubuntu 包；离线缓存存在时复用。构建参数为 `-PbetaRelease=true -PbetaVersion=<解析后的完整版本> -PbetaVersionCode=<本次递增编号>`，未签名输出为后续签名的输入；不在 Gradle 中保存密钥。完整步骤以 [publish-beta.yml](../.github/workflows/publish-beta.yml) 和 `app/build.gradle.kts` 为准。
 
 ### 发布签名
 
@@ -106,7 +108,7 @@ CI 的每次候选会生成自己的截图及绑定制品摘要的报告；本�
 
 ## 构建版本规则
 
-Debug 和 Release 的 Action 均接受基础 `version`，默认 `0.1.7`，每轮只解析一次版本，四种主 APK 共用版本身份。Debug 额外添加 `-dev`，如 `0.1.2111216-dev`。Debug 始终保留 `-dev` 标记，需要发布 Beta／RC 时使用发布入口。
+Debug 和 Release 的 Action 均接受基础 `version`，默认 `0.1.10`，每轮只解析一次版本，四种主 APK 共用版本身份。Debug 额外添加 `-dev`，如 `0.1.2111216-dev`。Debug 始终保留 `-dev` 标记，需要发布 Beta／RC 时使用发布入口。
 
 `versionCode` 默认取自 2020-01-01 00:00:00 UTC 起的完整秒数，与展示的 `MMddHH` 分开，跨年仍递增，且校验不超过 Android 的 2,100,000,000 上限。同一秒发起的构建可能共用 code；同一小时、同一基础版本生成的展示名称相同，正式发布会拒绝已存在的标签，需等下一小时或调整基础版本。版本时间属于构建开始时刻，不是完成时刻。拼接后的 patch 按数字规范去掉前导零，例如基础 `0.2.0` 在上述时刻生成 `0.2.111216`。自定义 code 过大可能阻止以后自动版本覆盖，非必要请留空。应用内更新优先比较发布记录的 versionCode，安装前仍校验实际 APK 版本、摘要和证书。
 

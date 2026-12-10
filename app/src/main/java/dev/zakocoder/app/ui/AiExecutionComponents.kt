@@ -38,6 +38,7 @@ internal fun aiToolGlyph(tool: AiTool?): Glyph = when (tool) {
     AiTool.ListFiles, AiTool.MakeDirectory -> Glyph.Projects
     AiTool.SearchFiles, AiTool.SearchMemory -> Glyph.Search
     AiTool.UpdatePlan, AiTool.SetTaskMode -> Glyph.History
+    AiTool.EnvironmentStatus, AiTool.InstallEnvironment -> Glyph.Environment
     AiTool.Browser -> Glyph.Globe
     AiTool.AndroidTest -> Glyph.ReadOnly
     AiTool.AskUser, AiTool.DelegateReadOnly -> Glyph.Ai

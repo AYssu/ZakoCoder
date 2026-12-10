@@ -1,0 +1,11 @@
+<resources>
+    <string name="ai_environment_status">检测开发环境</string>
+    <string name="ai_environment_status_desc">查看 Ubuntu 和工具包的实际安装状态</string>
+    <string name="ai_environment_install">安装开发环境</string>
+    <string name="ai_environment_install_desc">按当前权限规则，使用环境页安装器下载 Ubuntu 或工具包</string>
+    <string name="ai_environment_install_warning">即将安装：%1$s\n使用环境页相同的安装器、镜像和网络设置，可能联网下载并占用存储。修改作用于共享 Ubuntu 环境，文件检查点不能撤销安装。安装遵循当前工具权限规则。</string>
+    <string name="ai_environment_license_warning">本次请求包含接受 Android SDK 许可。仅在你同意对应 SDK 许可时允许；否则拒绝本次请求。</string>
+    <string name="ai_environment_unavailable">环境管理当前不可用，请稍后重试或从环境页检查。</string>
+    <string name="ai_environment_bundle_unsupported">所选工具包不支持当前设备架构，请查看环境检测结果。</string>
+    <string name="ai_environment_operation_failed">环境操作未完成。请查看本次工具日志和环境页的安装记录，检查网络、存储空间及软件源后再试；不要假定环境已经就绪。</string>
+</resources>

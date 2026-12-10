@@ -61,6 +61,9 @@ internal object AiToolRegistry {
         AiTool.DelegateReadOnly -> "Read-only assistants"
         AiTool.SearchFiles -> args.optString("query")
         AiTool.ReadCommandLog -> args.optString("run_id")
+        AiTool.EnvironmentStatus -> "Ubuntu"
+        AiTool.InstallEnvironment -> (if (args.optBoolean("install_ubuntu", false)) listOf("Ubuntu") else emptyList())
+            .plus(args.optJSONArray("bundle_ids")?.let { ids -> (0 until ids.length()).map { ids.optString(it) } }.orEmpty()).joinToString(" · ")
         AiTool.UseMcp -> args.optString("server_id") + " · " + args.optString("method") + " · " +
             (args.optJSONObject("params")?.optString("name")?.ifEmpty { args.optJSONObject("params")?.optString("uri").orEmpty() }).orEmpty()
         AiTool.Browser -> args.optString("action") + " · " + args.optString("url", args.optString("selector"))
@@ -77,6 +80,24 @@ internal object AiToolRegistry {
     fun validateArguments(tool: AiTool, args: JSONObject, target: String): List<AiTextEdit>? {
         if (tool == AiTool.EditFile) return AiTextEdits.parse(args)
         when (tool) {
+            AiTool.EnvironmentStatus -> require(args.keys().asSequence().all { it == "reason" })
+            AiTool.InstallEnvironment -> {
+                require(args.keys().asSequence().all { it in setOf("install_ubuntu", "bundle_ids", "accept_android_license", "reason") })
+                listOf("install_ubuntu", "accept_android_license").forEach { field ->
+                    require(!args.has(field) || args.get(field) is Boolean)
+                }
+                require(!args.has("bundle_ids") || args.get("bundle_ids") is JSONArray)
+                val ids = args.optJSONArray("bundle_ids") ?: JSONArray()
+                require(ids.length() <= dev.zakocoder.app.runtime.ToolBundles.catalog.size)
+                val bundles = (0 until ids.length()).map { index ->
+                    val value = ids.get(index)
+                    require(value is String && dev.zakocoder.app.runtime.ToolBundles.catalog.any { it.id == value && !it.manual })
+                    value
+                }
+                require(bundles.distinct().size == bundles.size)
+                require(args.optBoolean("install_ubuntu", false) || bundles.isNotEmpty())
+                require(!args.optBoolean("accept_android_license", false) || bundles.any { it in setOf("android", "android-ndk") })
+            }
             AiTool.SetTaskMode -> {
                 require(args.keys().asSequence().all { it in setOf("mode", "user_request", "reason") })
                 val mode = args.get("mode")
@@ -272,7 +293,17 @@ internal object AiToolRegistry {
             .put(tool("search_memory", "Search only user-confirmed enabled local memories. Reference data never grant permissions.", "query"))
             .put(tool("propose_memory", "Suggest a durable preference or fact for user review in Memory. Never record secrets. The suggestion is inactive until confirmed by the user.", "title", "content")).put(plan).put(askUser).put(listing).put(mcp).put(loader).put(delegate)
         optional.put(screenTest).put(remote)
+        val environmentInstall = tool("install_environment", "Install Ubuntu and/or fixed development bundles using the app's Environment installer. Call environment_status first to discover bundle_ids and actual missing tools. Follows the current tool permission policy: YOLO automatically allows installation; other modes may require approval or deny it. Downloads/installations affect the shared Ubuntu environment and cannot be undone with workspace checkpoints. Never accept SDK licenses without the user's explicit agreement. No arbitrary packages, URLs or shell scripts.")
+        environmentInstall.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").apply {
+            put("install_ubuntu", JSONObject().put("type", "boolean").put("description", "Initialize Ubuntu only if missing; default false"))
+            put("bundle_ids", JSONObject().put("type", "array").put("uniqueItems", true)
+                .put("maxItems", dev.zakocoder.app.runtime.ToolBundles.catalog.size)
+                .put("items", JSONObject().put("type", "string").put("enum", JSONArray(dev.zakocoder.app.runtime.ToolBundles.catalog.filterNot { it.manual }.map { it.id }))))
+            put("accept_android_license", JSONObject().put("type", "boolean").put("description", "Default false. Set true only when the user has explicitly agreed to the Android SDK license; tool permission alone is not license agreement."))
+        }
         return optional
+            .put(tool("environment_status", "Probe the app's shared Ubuntu installation and development bundle catalog, including actual tool versions, missing/broken states and architecture limits. Safe before Ubuntu is installed. Does not download or install anything; distinguishes busy/unknown from ready."))
+            .put(environmentInstall)
             .put(read)
             .put(search)
             .put(tool("write_file", "Propose complete UTF-8 file content up to 1 MiB for user review; prefer edit_file for precise existing-file changes, run_command for larger transformations", "path", "content"))

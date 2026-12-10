@@ -12,7 +12,7 @@ class AiPlanningTest {
     @Test fun planningAllowsProjectInspectionAndClarificationOnly() {
         val required = setOf(AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles, AiTool.LoadSkill,
             AiTool.ReadCommandLog, AiTool.ListTerminals, AiTool.ReadTerminal, AiTool.DelegateReadOnly,
-            AiTool.AskUser, AiTool.UpdatePlan, AiTool.SearchMemory, AiTool.SetTaskMode)
+            AiTool.AskUser, AiTool.UpdatePlan, AiTool.SearchMemory, AiTool.SetTaskMode, AiTool.EnvironmentStatus)
         assertEquals(required, AiTool.entries.filter(AiPlanning::allows).toSet())
     }
 
@@ -20,7 +20,7 @@ class AiPlanningTest {
         val yolo = AiPolicy(yolo = true)
         val prohibited = setOf(AiTool.WriteFile, AiTool.EditFile, AiTool.MakeDirectory, AiTool.RunCommand,
             AiTool.StartTerminal, AiTool.SendTerminalInput, AiTool.CloseTerminal, AiTool.SshRemote,
-            AiTool.AndroidTest, AiTool.Browser, AiTool.UseMcp, AiTool.ProposeMemory)
+            AiTool.AndroidTest, AiTool.Browser, AiTool.UseMcp, AiTool.ProposeMemory, AiTool.InstallEnvironment)
         prohibited.forEach { tool ->
             assertEquals("Fixture must establish that YOLO would normally allow ${tool.wire}", AiPermission.Allow, yolo.permission(tool))
             assertFalse("Planning must independently reject ${tool.wire}", AiPlanning.allows(tool))
