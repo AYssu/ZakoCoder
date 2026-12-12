@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bundle_openssh">SSH 客户端</string>
+    <string name="bundle_openssh_description">在 Ubuntu 终端使用 SSH、SFTP 和 SCP 连接远程设备；不安装或启动 SSH 服务端</string>
+</resources>

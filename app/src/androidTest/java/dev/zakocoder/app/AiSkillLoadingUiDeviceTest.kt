@@ -175,11 +175,15 @@ class AiSkillLoadingUiDeviceTest {
                     workbench.ai.globalSkills.value.enabledSkills == listOf("builtin:env-audit") &&
                         !workbench.ai.globalSkills.value.active
                 }
+                click(context.getString(R.string.ai_skills_settings))
+                await("Skill settings opened") { find(context.getString(R.string.ai_skill_on_demand)) != null }
                 click(context.getString(R.string.ai_skill_on_demand))
                 await("Global lazy mode saved") {
                     workbench.ai.globalSkills.value.skillOnDemand && !workbench.ai.globalSkills.value.active
                 }
                 screenshot("$theme-global-on-demand")
+                click(context.getString(R.string.close))
+                await("Skill settings closed") { find(context.getString(R.string.ai_skill_on_demand)) == null }
                 // Workspace and historical conversation snapshots cannot replace global configuration.
                 main { workbench.create("Skill 全局配置验证") }
                 await("First workspace created") { !workbench.state.value.busy && workbench.state.value.projects.size == 1 }

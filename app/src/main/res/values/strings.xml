@@ -405,7 +405,6 @@
     <string name="ai_models_empty_hint">添加服务地址和模型，先验证连接，再用于项目任务。</string>
     <string name="ai_models_add_first">添加模型配置</string>
     <string name="ai_models_list_hint">保存不同服务或模型的配置，选择一个用于 AI 编码。</string>
-    <string name="ai_models_current">当前使用</string>
     <string name="ai_models_in_use">使用中</string>
     <string name="ai_models_use">设为当前</string>
     <string name="ai_models_edit">编辑</string>

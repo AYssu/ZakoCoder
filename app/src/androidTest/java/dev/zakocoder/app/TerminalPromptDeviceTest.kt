@@ -48,6 +48,7 @@ class TerminalPromptDeviceTest {
                 check(directory.mkdirs())
                 File(managed.root, "usr/bin").mkdirs()
                 File(managed.root, "usr/bin/zsh").writeText("fixture")
+                File(managed.root, "etc/group").apply { parentFile!!.mkdirs(); writeText("root:x:0:\n") }
                 managed.prepareTerminal(AppSettings(terminalShell = TerminalShell.Zsh))
                 val source = File(managed.root, "etc/zakocoder/zsh/.zshrc").readText()
                     .replace("/root/.cache/zakocoder", "/workspace/$id/.cache")

@@ -274,9 +274,10 @@ class DeviceRootUiDeviceTest {
                 capture(theme, "capability-permissions-return")
                 ui.reveal(context.getString(R.string.capability_category_web))
                 capture(theme, "capabilities-web")
-                ui.reveal(context.getString(R.string.capability_ssh_workspace_required))
-                assertTrue(has(R.string.capability_category_remote))
-                capture(theme, "capabilities-remote")
+                ui.reveal(context.getString(R.string.browser_title))
+                assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.Browser, CapabilityPackage.DeviceShell),
+                    CapabilityPackage.entries.toSet())
+                capture(theme, "capabilities-browser")
 
                 main { page = "virtual" }
                 ui.await("Root unavailable virtual-display empty state") { has(R.string.virtual_screen_root_required) }

@@ -15,10 +15,10 @@ class AiProviderPromptTest {
 
     @Test fun promptSupplementsAllDefaultAndOptionalPackageRules() {
         val prompt = "PROVIDER_PROMPT_FIXTURE\nUse concise explanations."
-        for (screen in listOf(false, true)) for (ssh in listOf(false, true)) {
-            val original = AiController.systemForPackages(screen, ssh)
-            assertEquals(original, AiController.systemForPackages(screen, ssh, " \n\t"))
-            val configured = AiController.systemForPackages(screen, ssh, prompt)
+        for (screen in listOf(false, true)) {
+            val original = AiController.systemForPackages(screen)
+            assertEquals(original, AiController.systemForPackages(screen, " \n\t"))
+            val configured = AiController.systemForPackages(screen, prompt)
             assertTrue(configured.startsWith(original))
             assertTrue(configured.endsWith(prompt))
             assertTrue(configured.contains("Follow the app tool permission policy"))

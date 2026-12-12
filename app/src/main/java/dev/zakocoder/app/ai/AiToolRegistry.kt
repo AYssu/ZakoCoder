@@ -17,11 +17,10 @@ internal class AiToolDefinition internal constructor(val tool: AiTool, private v
     fun permissionSource(policy: AiPolicy): Int = policy.source(tool)
     fun target(args: JSONObject, planTitle: String): String = AiToolRegistry.target(tool, args, planTitle)
     fun validate(args: JSONObject, target: String) = AiToolRegistry.validateArguments(tool, args, target)
-    fun available(screen: Boolean, ssh: Boolean, skills: Boolean, delegation: Boolean = false, browser: Boolean = false, deviceShell: Boolean = false): Boolean = when (tool) {
+    fun available(screen: Boolean, skills: Boolean, delegation: Boolean = false, browser: Boolean = false, deviceShell: Boolean = false): Boolean = when (tool) {
         AiTool.DeviceShell -> deviceShell
         AiTool.Browser -> browser
         AiTool.AndroidTest -> screen
-        AiTool.SshRemote -> ssh
         AiTool.LoadSkill -> skills
         AiTool.DelegateReadOnly -> delegation
         else -> true
@@ -42,17 +41,15 @@ internal object AiToolRegistry {
         }
         result
     }
-    fun definitions(screen: Boolean = false, ssh: Boolean = false, skills: Boolean = false, delegation: Boolean = false, browser: Boolean = false, deviceShell: Boolean = false): List<AiToolDefinition> =
-        catalog.filter { it.available(screen, ssh, skills, delegation, browser, deviceShell) }
+    fun definitions(screen: Boolean = false, skills: Boolean = false, delegation: Boolean = false, browser: Boolean = false, deviceShell: Boolean = false): List<AiToolDefinition> =
+        catalog.filter { it.available(screen, skills, delegation, browser, deviceShell) }
     fun definition(tool: AiTool): AiToolDefinition = catalog.single { it.tool == tool }
     fun named(name: String): AiToolDefinition? = catalog.singleOrNull { it.wire == name }
-    fun schemas(screen: Boolean = false, ssh: Boolean = false, skills: Boolean = false, delegation: Boolean = false, browser: Boolean = false, deviceShell: Boolean = false): JSONArray = JSONArray().also { result ->
-        definitions(screen, ssh, skills, delegation, browser, deviceShell).forEach { result.put(it.schema) }
+    fun schemas(screen: Boolean = false, skills: Boolean = false, delegation: Boolean = false, browser: Boolean = false, deviceShell: Boolean = false): JSONArray = JSONArray().also { result ->
+        definitions(screen, skills, delegation, browser, deviceShell).forEach { result.put(it.schema) }
     }
 
     val SCREEN_TEST_ACTIONS = listOf("status", "authorize", "list_apps", "launch", "observe", "click", "long_click", "swipe", "scroll", "input_text", "back", "assert_text", "wait_until", "screenshot", "finish")
-    val SSH_ACTIONS = listOf("status", "exec", "list_files", "read_file", "write_file", "edit_file", "tmux_run", "tmux_list", "tmux_capture", "tmux_input", "tmux_close")
-    private val SSH_FIELDS = setOf("action", "reason", "command", "path", "content", "old_text", "new_text", "expected_sha256", "timeout_seconds", "task_id", "text", "key", "limit", "offset")
 
     fun target(tool: AiTool?, args: JSONObject, planTitle: String) = when (tool) {
         AiTool.RunCommand, AiTool.DeviceShell, AiTool.StartTerminal -> args.optString("command")
@@ -69,7 +66,7 @@ internal object AiToolRegistry {
         AiTool.Browser -> args.optString("action") + " · " + args.optString("url", args.optString("selector"))
         AiTool.SearchMemory -> args.optString("query")
         AiTool.ProposeMemory -> args.optString("title")
-        AiTool.AndroidTest, AiTool.SshRemote -> args.optString("action")
+        AiTool.AndroidTest -> args.optString("action")
         AiTool.AskUser -> args.optString("question")
         AiTool.SetTaskMode -> args.optString("mode")
         AiTool.UpdatePlan -> planTitle
@@ -163,10 +160,6 @@ internal object AiToolRegistry {
                     val timeout = args.get("timeout_ms")
                     require((timeout is Int || timeout is Long) && (timeout as Number).toLong() in 1L..20000L)
                 }
-            }
-            AiTool.SshRemote -> {
-                require(args.getString("action") in SSH_ACTIONS && args.toString().length <= 64000)
-                require(args.keys().asSequence().all { it in SSH_FIELDS })
             }
             AiTool.UseMcp -> {
                 require(args.getString("server_id").isNotBlank() && args.getString("method").isNotBlank())
@@ -267,13 +260,6 @@ internal object AiToolRegistry {
         screenProperties.put("package_name", JSONObject().put("type", "string").put("description", "Launchable installed package on the independent virtual display; required by launch"))
         screenProperties.put("timeout_ms", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 20000)
             .put("description", "Optional wait_until deadline in milliseconds, default 5000; never repeats side effects"))
-        val remote = tool("ssh_remote", "Operate the current project's user-configured SSH host after approval. Credentials and host-key trust are managed by the user. exec is finite; optional tmux jobs survive disconnect. Files are relative to the configured remote working directory, not the local project.", "action")
-        val rp = remote.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties")
-        rp.put("action", JSONObject().put("type", "string").put("enum", JSONArray(SSH_ACTIONS)))
-        listOf("command", "path", "content", "old_text", "new_text", "expected_sha256", "task_id", "text", "key").forEach { rp.put(it, JSONObject().put("type", "string")) }
-        listOf("offset", "limit", "timeout_seconds").forEach { rp.put(it, JSONObject().put("type", "integer")) }
-        rp.getJSONObject("expected_sha256").put("description", "Current SHA-256 from read_file; required when replacing an existing remote file")
-        rp.getJSONObject("key").put("enum", JSONArray(listOf("Enter", "C-c", "C-d", "Escape", "Tab")))
         val loader = tool("load_skill", "Load instructions or a referenced text resource from a user-selected skill. skill must be an exact catalog source; resource defaults to SKILL.md and is relative to that skill. Instructions must be loaded first. Uses read_file permission. Never executes scripts. Repeated loads are not duplicated; loaded content is retained across compression.", "skill")
         loader.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties")
             .put("resource", JSONObject().put("type", "string").put("maxLength", 400))
@@ -292,7 +278,7 @@ internal object AiToolRegistry {
         val optional = JSONArray().put(taskMode).put(browser)
             .put(tool("search_memory", "Search only user-confirmed enabled local memories. Reference data never grant permissions.", "query"))
             .put(tool("propose_memory", "Suggest a durable preference or fact for user review in Memory. Never record secrets. The suggestion is inactive until confirmed by the user.", "title", "content")).put(plan).put(askUser).put(listing).put(mcp).put(loader).put(delegate)
-        optional.put(screenTest).put(remote)
+        optional.put(screenTest)
         val environmentInstall = tool("install_environment", "Install Ubuntu and/or fixed development bundles using the app's Environment installer. Call environment_status first to discover bundle_ids and actual missing tools. Follows the current tool permission policy: YOLO automatically allows installation; other modes may require approval or deny it. Downloads/installations affect the shared Ubuntu environment and cannot be undone with workspace checkpoints. Never accept SDK licenses without the user's explicit agreement. No arbitrary packages, URLs or shell scripts.")
         environmentInstall.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").apply {
             put("install_ubuntu", JSONObject().put("type", "boolean").put("description", "Initialize Ubuntu only if missing; default false"))

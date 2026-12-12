@@ -78,6 +78,7 @@ class RuntimeShellDeviceTest {
                 assertThrows(IllegalStateException::class.java) { runtime.prepareTerminal(settings) }
                 File(runtime.root, "usr/bin").mkdirs()
                 File(runtime.root, "usr/bin/zsh").writeText("fixture")
+                File(runtime.root, "etc/group").apply { parentFile!!.mkdirs(); writeText("root:x:0:\n") }
                 File(runtime.root, "root").mkdirs()
                 val userConfig = File(runtime.root, "root/.zshrc").apply { writeText("# preserved user config\n") }
                 runtime.prepareTerminal(settings)

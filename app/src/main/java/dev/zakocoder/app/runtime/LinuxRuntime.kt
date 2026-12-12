@@ -265,6 +265,8 @@ class LinuxRuntime(private val context: Context, private val proxyCredentials: (
         check(File(root, settings.terminalShell.executable.removePrefix("/")).isFile) {
             context.getString(R.string.shell_not_installed, settings.terminalShell.name)
         }
+        // Global Bash/Zsh startup may call groups before loading our managed shell config.
+        AndroidSupplementaryGroups.prepare(root, File("/proc/self/status").readText())
         if (settings.terminalShell == TerminalShell.Zsh) {
             // Ubuntu's global zshrc otherwise runs compinit before our managed configuration.
             PrivateFiles.writeConfined(root, "etc/zakocoder/zsh/.zshenv", "skip_global_compinit=1\n")

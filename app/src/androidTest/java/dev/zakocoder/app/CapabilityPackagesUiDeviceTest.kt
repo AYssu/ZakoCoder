@@ -145,27 +145,19 @@ class CapabilityPackagesUiDeviceTest {
         }
         throw AssertionError("Could not reveal: $label; $diagnostic")
     }
-    @Test(timeout = 120000) fun lightCapabilityPackagesAndSsh() = review(false)
-    @Test(timeout = 120000) fun darkCapabilityPackagesAndSsh() = review(true)
+    @Test(timeout = 120000) fun lightGlobalCapabilitiesWithoutWorkspace() = review(false)
+    @Test(timeout = 120000) fun darkGlobalCapabilitiesWithoutWorkspace() = review(true)
 
-    @Test(timeout = 120000) fun lightGlobalDeviceScreenWithoutWorkspace() = review(false, screenOnly = true)
-    @Test(timeout = 120000) fun darkGlobalDeviceScreenWithoutWorkspace() = review(true, screenOnly = true)
-
-    private fun review(dark: Boolean, screenOnly: Boolean = false) {
+    private fun review(dark: Boolean) {
         val screen = AtomicBoolean()
-        val ssh = AtomicBoolean()
+        val shell = AtomicBoolean()
+        val browser = AtomicBoolean()
         val details = AtomicBoolean()
-        val saved = AtomicReference<SshConnectionDraft>()
-        val tested = AtomicBoolean()
-        val trusted = AtomicBoolean()
-        val forgotten = AtomicBoolean()
-        val disconnected = AtomicBoolean()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var activity: MainActivity
             scenario.onActivity { activity = it }
             var fixtureGeneration = 0
-            // Busy SSH fixtures intentionally animate forever; synchronize with composition,
-            // not ActivityScenario.onActivity/waitForIdleSync, which can wait indefinitely.
+            // Synchronize with committed composition instead of the preceding fixture.
             fun show(content: @Composable () -> Unit) {
                 val generation = ++fixtureGeneration
                 val committed = AtomicBoolean()
@@ -194,117 +186,46 @@ class CapabilityPackagesUiDeviceTest {
                 instrumentation.runOnMainSync {}
             }
             fun packages(model: CapabilityPackagesUiModel) {
-                show { CapabilityPackagesSheet(model, { screen.set(it) }, { ssh.set(it) }, { details.set(true) }, { details.set(true) }, {}) }
-            }
-            fun sshPanel(model: SshPackageUiModel) {
-                show { SshPackageSheet(model, { saved.set(it) }, { tested.set(true) }, { disconnected.set(true) },
-                    { trusted.set(true) }, { forgotten.set(true) }, {}) }
+                show { CapabilityPackagesSheet(model, onScreenEnabled = { screen.set(it) },
+                    onScreenDetails = { details.set(true) }, onDismiss = {},
+                    onDeviceShellEnabled = { shell.set(it) }, onBrowserEnabled = { browser.set(it) }) }
             }
             packages(CapabilityPackagesUiModel())
-            await("Global screen available without workspace") { has(context.getString(R.string.virtual_screen_title)) }
+            await("Global capabilities available without workspace") { has(context.getString(R.string.virtual_screen_title)) }
             assertFalse(has(instrumentation.context.getString(TestR.string.capability_packages_no_project)))
             nodes { all ->
                 val labels = listOf(R.string.capability_device_shell_title, R.string.virtual_screen_title,
-                    R.string.browser_title, R.string.capability_ssh_title).map(context::getString)
-                assertEquals(4, all.count { it.config.getOrNull(SemanticsProperties.ToggleableState) != null })
+                    R.string.browser_title).map(context::getString)
+                assertEquals(3, all.count { it.config.getOrNull(SemanticsProperties.ToggleableState) != null })
                 labels.forEach { label ->
                     val control = requireNotNull(switchControl(all, label)) { "Switch: $label" }
                     assertEquals(androidx.compose.ui.state.ToggleableState.Off,
                         control.config[SemanticsProperties.ToggleableState])
-                    assertEquals("Only SSH requires a workspace: $label", label == context.getString(R.string.capability_ssh_title),
-                        control.config.getOrNull(SemanticsProperties.Disabled) != null)
+                    assertNull("Global capability is available without a workspace: $label",
+                        control.config.getOrNull(SemanticsProperties.Disabled))
                 }
             }
             capture(dark, "no-project")
-            packages(CapabilityPackagesUiModel(projectName = "Screen test fixture", hasProject = true, rootReady = true))
+            packages(CapabilityPackagesUiModel(rootReady = true))
             await("All packages default off") { has(context.getString(R.string.virtual_screen_title)) }
             nodes { all ->
                 val labels = listOf(R.string.capability_device_shell_title, R.string.virtual_screen_title,
-                    R.string.browser_title, R.string.capability_ssh_title).map(context::getString)
-                assertEquals(4, all.count { it.config.getOrNull(SemanticsProperties.ToggleableState) != null })
+                    R.string.browser_title).map(context::getString)
+                assertEquals(3, all.count { it.config.getOrNull(SemanticsProperties.ToggleableState) != null })
                 labels.forEach { label ->
                     val control = requireNotNull(switchControl(all, label)) { "Switch: $label" }
                     assertEquals(androidx.compose.ui.state.ToggleableState.Off,
                         control.config[SemanticsProperties.ToggleableState])
-                    assertNull("Enabled with workspace: $label", control.config.getOrNull(SemanticsProperties.Disabled))
-                }
-                for (label in listOf(R.string.virtual_screen_title, R.string.capability_ssh_title).map(context::getString)) {
-                    assertTrue(requireNotNull(switchControl(all, label)).config[SemanticsActions.OnClick].action?.invoke() == true)
+                    assertNull(control.config.getOrNull(SemanticsProperties.Disabled))
+                    assertTrue(control.config[SemanticsActions.OnClick].action?.invoke() == true)
                 }
             }
-            assertTrue(screen.get()); assertTrue(ssh.get())
-            capture(dark, "packages-default-off-360-font130")
-            packages(CapabilityPackagesUiModel("Screen test fixture", true, screenEnabled = true, sshEnabled = true))
+            assertTrue(screen.get()); assertTrue(shell.get()); assertTrue(browser.get())
+            capture(dark, "packages-default-off")
+            packages(CapabilityPackagesUiModel(screenEnabled = true, rootReady = true))
             val screenConfigure = context.getString(R.string.virtual_screen_configure)
             reveal(screenConfigure); click(screenConfigure); assertTrue(details.get())
             capture(dark, "screen-enabled")
-            val sshConfigure = context.getString(R.string.capability_ssh_configure)
-            reveal(sshConfigure); capture(dark, "ssh-enabled")
-            if (screenOnly) return
-            sshPanel(SshPackageUiModel())
-            await("Connection form") { has(context.getString(R.string.ssh_package_host)) }
-            assertFalse(has(context.getString(R.string.ssh_package_secret_saved)))
-            capture(dark, "ssh-empty")
-            reveal(context.getString(R.string.ssh_package_save)); click(context.getString(R.string.ssh_package_save))
-            await("Invalid config shown") { has(context.getString(R.string.ssh_package_invalid)) }
-            assertNull(saved.get())
-            capture(dark, "ssh-validation")
-            val configured = SshPackageUiModel(configured = true, host = "dev.example.invalid", user = "developer", hasSecret = true,
-                tmuxEnabled = true, status = "连接前需要核对主机指纹")
-            show {
-                var current by remember { mutableStateOf(configured) }
-                SshPackageSheet(current, { draft -> saved.set(draft); current = current.copy(configRevision = current.configRevision + 1) },
-                    {}, {}, {}, {}, {})
-            }
-            edit(context.getString(R.string.ssh_package_password), "fixture-only-not-a-real-password")
-            nodes { all -> assertFalse(all.any { it.config.contains(SemanticsProperties.Password) }) }
-            capture(dark, "ssh-readable-draft")
-            reveal(context.getString(R.string.ssh_package_save)); click(context.getString(R.string.ssh_package_save))
-            await("Credential save callback") { saved.get() != null }
-            assertEquals("fixture-only-not-a-real-password", saved.get().secret)
-            assertEquals("/", saved.get().workingDirectory)
-            assertFalse(saved.get().toString().contains(saved.get().secret))
-            await("Successful revision clears credential draft") {
-                editableValue(context.getString(R.string.ssh_package_password)) == ""
-            }
-            sshPanel(configured)
-            await("Stored secret is not projected") { has(context.getString(R.string.ssh_package_secret_saved)) }
-            capture(dark, "ssh-password-configured")
-            reveal(context.getString(R.string.ssh_package_test)); click(context.getString(R.string.ssh_package_test)); assertTrue(tested.get())
-            capture(dark, "ssh-connection-status")
-            sshPanel(configured.copy(pendingAlgorithm = "ssh-ed25519", pendingFingerprint = "SHA256:Qm9vdHN0cmFwVGVzdEZpeHR1cmVGaW5nZXJwcmludAA"))
-            reveal(context.getString(R.string.ssh_package_trust)); capture(dark, "ssh-first-host-confirmation")
-            click(context.getString(R.string.ssh_package_trust)); assertTrue(trusted.get())
-            sshPanel(configured.copy(trustedFingerprint = "SHA256:dHJ1c3RlZC1maXh0dXJl", pendingFingerprint = "SHA256:Y2hhbmdlZC1maXh0dXJl", fingerprintChanged = true))
-            reveal(context.getString(R.string.ssh_package_fingerprint_changed))
-            nodes { all ->
-                var node = all.last { text(it) == context.getString(R.string.ssh_package_trust) } as SemanticsNode?
-                while (node != null && node.config.getOrNull(SemanticsActions.OnClick) == null) node = node.parent
-                assertNotNull(requireNotNull(node).config.getOrNull(SemanticsProperties.Disabled))
-            }
-            reveal(context.getString(R.string.ssh_package_forget_host))
-            capture(dark, "ssh-host-key-changed")
-            click(context.getString(R.string.ssh_package_forget_host)); assertTrue(forgotten.get())
-            sshPanel(configured.copy(auth = SshAuthUi.PrivateKey))
-            await("Private key form") { has(context.getString(R.string.ssh_package_private_key)) }
-            capture(dark, "ssh-private-key")
-            sshPanel(configured.copy(busy = true, status = "正在验证 SSH 连接"))
-            reveal(context.getString(R.string.ssh_package_disconnect)); capture(dark, "ssh-connecting-cancel")
-            click(context.getString(R.string.ssh_package_disconnect)); assertTrue(disconnected.get())
-            disconnected.set(false)
-            sshPanel(configured.copy(connected = true, tmuxAvailable = true, status = "连接成功；远端 tmux 可用"))
-            reveal(context.getString(R.string.ssh_package_disconnect)); capture(dark, "ssh-connected-tmux")
-            click(context.getString(R.string.ssh_package_disconnect)); assertTrue(disconnected.get())
-            val licenseClicked = AtomicBoolean()
-            show { WorkbenchSheet(context.getString(R.string.about_title), {}) { SshLicenseEntry { licenseClicked.set(true) } } }
-            await("JSch license entry") { has(context.getString(R.string.ssh_license_entry)) }
-            capture(dark, "about-ssh-license-entry")
-            click(context.getString(R.string.ssh_license_entry)); assertTrue(licenseClicked.get())
-            val license = context.assets.open("licenses/JSch-BSD.txt").bufferedReader().use { it.readText() }
-            assertTrue(license.contains("Atsuhiko Yamanaka"))
-            show { WorkbenchSheet(context.getString(R.string.ssh_license_title), {}) { SshLicensePanel(license) } }
-            await("Real BSD license asset") { has(context.getString(R.string.ssh_license_component)) }
-            capture(dark, "ssh-bsd-license")
         }
     }
 

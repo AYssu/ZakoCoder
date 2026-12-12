@@ -2,6 +2,5 @@
     <string name="screen_test_device_task_required">请先允许本次任务操作虚拟屏幕。</string>
     <string name="screen_test_device_ready">本次任务已获授权 · 虚拟屏幕</string>
     <string name="capability_screen_global">所有工作区共用</string>
-    <string name="capability_ssh_workspace_required">选择工作区后可配置 SSH 连接。</string>
     <string name="screen_test_device_open_target">请先在虚拟屏幕中启动需要调试的应用。</string>
 </resources>

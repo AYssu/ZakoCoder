@@ -11,6 +11,7 @@ object ToolBundles {
     val catalog = listOf(
         ToolBundle("zsh", R.string.bundle_zsh, R.string.bundle_zsh_description, setOf("zsh")),
         ToolBundle("git", R.string.bundle_git, R.string.bundle_git_description, setOf("git")),
+        ToolBundle("openssh", R.string.bundle_openssh, R.string.bundle_openssh_description, setOf("ssh", "sftp")),
         ToolBundle("codex", R.string.bundle_codex, R.string.bundle_codex_description, setOf("codex")),
         ToolBundle("node", R.string.bundle_node, R.string.bundle_node_description, setOf("node", "npm")),
         ToolBundle("python", R.string.bundle_python, R.string.bundle_python_description, setOf("python", "pip", "venv")),

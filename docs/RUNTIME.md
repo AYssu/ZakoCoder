@@ -128,6 +128,23 @@ AI 可按项目权限列出、读取、新建、输入、中断及关闭终端�
 
 网页服务应在可见终端前台运行，例如 `python3 -m http.server 8000 --bind 127.0.0.1`。应用可将本机 HTTP(S) 地址交给系统浏览器；自动候选仅含主机和端口，子路径需手填。默认回环访问不等于局域网开放，候选地址不证明服务可用。
 
+## SSH 客户端
+
+在「环境 → 工具包」选择「SSH 客户端」，安装 Ubuntu 的 `openssh-client`。工具检测分别核对 `ssh`、`sftp`；已具备客户端时显示实际状态，无需重复安装。此包支持 ARM64 与 x86_64，不会安装或启动手机上的 SSH 服务端。
+
+在工作区终端连接自己的服务器：
+
+```sh
+ssh user@host
+# 自定义端口
+ssh -p 2222 user@host
+sftp -P 2222 user@host
+```
+
+主机、端口和用户名换成实际值，首次连接核对主机指纹，密码在终端输入；密钥和 known_hosts 由 Ubuntu OpenSSH 管理。AI 也可通过普通命令或可见终端调用客户端，沿用命令审批，不再有单独的 SSH 配置页或 `ssh_remote` 工具。旧原生 SSH 配置不会自动转成命令或导出凭据，需要重新配置客户端。
+
+远程命令使用远端用户身份，不受本地工作区检查点恢复；停止本地命令也不保证终止远端后台进程。工具包安装与检测不证明某台服务器可连接，认证与网络仍需按实际目标核对。
+
 ## 设置、恢复与兼容
 
 未配置用户默认使用清华 Ubuntu 软件源（ARM64 使用 `ubuntu-ports`，x86_64 使用 `ubuntu` archive）与 `223.5.5.5,119.29.29.29` DNS；已有保存选项保持不变。软件源、IPv4 DNS 写入 guest 配置；附加 PATH 及 HTTP／SOCKS5 代理用于新进程。代理接受 `http://host:port` 与 `socks5://[user:password@]host:port`（HTTP 不支持凭据，SOCKS5 凭据可省略），作用于环境镜像下载与 AI 请求。SOCKS5 凭据通过 Android Keystore 加密保存在本机、界面以打码形式显示、不写入日志；应用请求（HttpURLConnection／OkHttp 经 `java.net.Proxy.Type.SOCKS`）经 JDK SOCKS 认证层使用该凭据，并实测把目标域名发送给代理（SOCKS5 ATYP=3）、由代理侧解析；guest 进程在 HTTP 下导出 `http_proxy`／`https_proxy` 等变量，SOCKS5 下只导出 `socks5://` 形式的 `ALL_PROXY`（**配置认证时该变量包含凭据，对 guest 进程可见**），guest 工具是否在本机解析域名取决于工具（curl／git 对 `socks5://` 本机解析，仅 `socks5h://` 才由代理解析，本项目不导出 socks5h）；apt 等只识别 HTTP 代理的工具不会走 SOCKS5。缓存清理仅删除环境下载缓存，不删除项目、已装工具或持久硬链接目录。

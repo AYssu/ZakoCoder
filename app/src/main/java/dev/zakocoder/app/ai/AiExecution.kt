@@ -21,7 +21,6 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
     SendTerminalInput("send_terminal_input", R.string.ai_terminal_input, R.string.ai_terminal_input_desc, true),
     CloseTerminal("close_terminal", R.string.ai_terminal_close, R.string.ai_terminal_close_desc, true),
     DeviceShell("device_shell", R.string.ai_device_shell_tool, R.string.ai_device_shell_tool_desc, true),
-    SshRemote("ssh_remote", R.string.ai_ssh_tool, R.string.ai_ssh_tool_desc, true),
     AndroidTest("android_test", R.string.ai_screen_test_tool, R.string.ai_screen_test_tool_desc, true),
     Browser("browser", R.string.browser_title, R.string.browser_tool_description, true),
     SearchMemory("search_memory", R.string.memory_search_tool, R.string.memory_search_tool_desc),
@@ -36,7 +35,7 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
 enum class AiPermission(val label: Int) { Allow(R.string.ai_permission_allow), Ask(R.string.ai_permission_ask), Deny(R.string.ai_permission_deny) }
 data class AiPolicy(val default: AiPermission = AiPermission.Ask, val overrides: Map<AiTool, AiPermission> = AiTool.entries.filterNot { it.writes || it == AiTool.ReadTerminal || it == AiTool.ReadCommandLog }.associateWith { AiPermission.Allow }, val yolo: Boolean = false, val mode: AiPermissionPreset? = null) {
     // YOLO is a separately confirmed project choice. It grants app tool execution only;
-    // capability packages, target leases and Android/SSH system authorization still apply.
+    // capability packages, target leases and Android system authorization still apply.
     fun permission(tool: AiTool): AiPermission = if (tool == AiTool.LoadSkill) permission(AiTool.ReadFile) else if (yolo) AiPermission.Allow else overrides[tool] ?: (if (tool == AiTool.EditFile) overrides[AiTool.WriteFile] else null) ?: default
     fun source(tool: AiTool): Int = if (tool == AiTool.LoadSkill) source(AiTool.ReadFile) else if (yolo) R.string.ai_permission_yolo_rule else if (mode != null && permission(tool) != AiPermission.Deny) R.string.ai_permission_mode_rule else if (tool in overrides) R.string.ai_permission_tool_rule else if (tool == AiTool.EditFile && AiTool.WriteFile in overrides) R.string.ai_edit_inherited_permission else R.string.ai_permission_default_rule
 }

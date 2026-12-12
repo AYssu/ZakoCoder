@@ -84,8 +84,12 @@ internal class AiChangesRead {
 @Composable
 private fun rememberChangesRead(state: AiState, turn: Int, retry: Int,
     loadCheckpoints: suspend () -> List<AiCheckpoint>, loadChanges: suspend (String) -> List<AiCheckpointChange>): AiChangesRead {
-    val read = remember(state.projectId, state.conversationId, state.turn, turn, state.workspaceRevision,
-        state.active, state.restoring, state.permissionsLoading, state.checkpointId, retry) { AiChangesRead() }
+    // Completed turns keep their sealed snapshot when another task starts. Only this turn's
+    // activity/checkpoint can invalidate it; workspace restoration and explicit retry still refresh.
+    val taskActive = state.active && state.turn == turn
+    val taskCheckpoint = state.checkpointId.takeIf { taskActive }
+    val read = remember(state.projectId, state.conversationId, turn, state.workspaceRevision,
+        taskActive, state.restoring, state.permissionsLoading, taskCheckpoint, retry) { AiChangesRead() }
     LaunchedEffect(read) { read.load(state, turn, loadCheckpoints, loadChanges) }
     return read
 }

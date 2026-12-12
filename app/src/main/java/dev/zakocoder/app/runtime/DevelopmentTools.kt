@@ -14,6 +14,10 @@ object DevelopmentTools {
         DevelopmentTool("bash", "bash --version", emptyList()),
         DevelopmentTool("zsh", "zsh --version", listOf("zsh")),
         DevelopmentTool("git", "git --version", listOf("git", "ca-certificates", "curl")),
+        DevelopmentTool("ssh", "ssh -V", listOf("openssh-client")),
+        // SFTP has no version flag: exercise its local help path, then report the shared
+        // OpenSSH package version. Never attempt a connection merely to detect the client.
+        DevelopmentTool("sftp", "sftp -h 2>&1 | grep -q '^usage: sftp ' && ssh -V", listOf("openssh-client")),
         DevelopmentTool("codex", CodexToolchain.PROBE, CodexToolchain.packages),
         DevelopmentTool("node", "node --version", listOf("nodejs")),
         DevelopmentTool("npm", "npm --version", listOf("npm", "curl", "ca-certificates")),

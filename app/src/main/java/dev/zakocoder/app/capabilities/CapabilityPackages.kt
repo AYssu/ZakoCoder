@@ -10,14 +10,14 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-enum class CapabilityPackage(val wire: String) { Screen("screen"), Ssh("ssh"), Browser("browser"), DeviceShell("device_shell") }
+enum class CapabilityPackage(val wire: String) { Screen("screen"), Browser("browser"), DeviceShell("device_shell") }
 data class CapabilityPackagesState(
     val loaded: Boolean = false, val busy: Boolean = false, val error: String? = null,
     val enabled: Map<String, Set<CapabilityPackage>> = emptyMap(),
     val screenEnabled: Boolean = false, val browserEnabled: Boolean = false, val deviceShellEnabled: Boolean = false,
 )
 
-/** Screen and browser availability are global; SSH remains project scoped. Neither switch grants device/host access. */
+/** Capability availability is global. Switches never grant device or host access. */
 class CapabilityPackages(context: Context, private val changed: (String, CapabilityPackage) -> Unit = { _, _ -> }) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val file = AtomicFile(File(context.filesDir, "capability-packages.json"))
@@ -33,7 +33,6 @@ class CapabilityPackages(context: Context, private val changed: (String, Capabil
         CapabilityPackage.Screen -> deviceScope
         CapabilityPackage.Browser -> browserScope
         CapabilityPackage.DeviceShell -> shellScope
-        CapabilityPackage.Ssh -> id
     }
     init { scope.launch {
         try {
@@ -50,14 +49,13 @@ class CapabilityPackages(context: Context, private val changed: (String, Capabil
                     val version = json.getInt("version")
                     require(version in 1..2)
                     val projects = json.getJSONObject("projects")
-                    val configured = projects.keys().asSequence().associateWith { id ->
+                    // Retired project-scoped switches (including SSH) never become global grants.
+                    // Validate the legacy shape without loading any retired capability or rewriting it.
+                    projects.keys().forEach { id ->
                         val names = projects.getJSONArray(id)
-                        (0 until names.length()).mapNotNull { index ->
-                            // Legacy per-project screen switches cannot become device-wide consent.
-                            CapabilityPackage.entries.singleOrNull { it == CapabilityPackage.Ssh && it.wire == names.getString(index) }
-                        }.toSet()
+                        repeat(names.length()) { names.getString(it) }
                     }
-                    Stored(configured, version == 2 && json.optBoolean("screen_enabled", false), version == 2 && json.optBoolean("browser_enabled", false), version == 2 && json.optBoolean("device_shell_enabled", false)) to false
+                    Stored(emptyMap(), version == 2 && json.optBoolean("screen_enabled", false), version == 2 && json.optBoolean("browser_enabled", false), version == 2 && json.optBoolean("device_shell_enabled", false)) to false
                 }
             }
             val (loaded, screenEnabled, browserEnabled, deviceShellEnabled) = stored
@@ -74,7 +72,7 @@ class CapabilityPackages(context: Context, private val changed: (String, Capabil
     fun enabled(id: String?, kind: CapabilityPackage): Boolean =
         mutable.value.loaded && mutable.value.error == null && if (kind == CapabilityPackage.Screen) mutable.value.screenEnabled
         else if (kind == CapabilityPackage.Browser) mutable.value.browserEnabled
-        else if (kind == CapabilityPackage.DeviceShell) mutable.value.deviceShellEnabled else id != null && snapshot(id).containsKey(kind)
+        else mutable.value.deviceShellEnabled
     fun snapshot(id: String): Map<CapabilityPackage, String> =
         if (!mutable.value.loaded || mutable.value.error != null) emptyMap()
         else CapabilityPackage.entries.mapNotNull { kind -> leases[scopeFor(id, kind) to kind]?.let { kind to it } }.toMap()
@@ -93,8 +91,7 @@ class CapabilityPackages(context: Context, private val changed: (String, Capabil
         val key = scopeFor(id, kind) to kind
         leases = leases - key
         if (value) leases = leases + (key to UUID.randomUUID().toString())
-        val kinds = mutable.value.enabled[id].orEmpty().let { if (value) it + kind else it - kind }
-        val enabled = if (kind != CapabilityPackage.Ssh) mutable.value.enabled else mutable.value.enabled + (id to kinds)
+        val enabled = emptyMap<String, Set<CapabilityPackage>>()
         val screenEnabled = if (kind == CapabilityPackage.Screen) value else mutable.value.screenEnabled
         val browserEnabled = if (kind == CapabilityPackage.Browser) value else mutable.value.browserEnabled
         val deviceShellEnabled = if (kind == CapabilityPackage.DeviceShell) value else mutable.value.deviceShellEnabled

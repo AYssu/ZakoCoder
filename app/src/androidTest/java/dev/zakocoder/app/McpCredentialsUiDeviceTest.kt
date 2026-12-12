@@ -93,7 +93,8 @@ class McpCredentialsUiDeviceTest {
                 click(context.getString(R.string.mcp_design_protocol))
                 await { has(context.getString(R.string.mcp_transport_http)) }
                 click(context.getString(R.string.mcp_transport_http))
-                await { !has(context.getString(R.string.mcp_transport_http)) }
+                // The selected value remains in the preference; only the other menu item disappears.
+                await { has(context.getString(R.string.mcp_transport_http)) && !has(context.getString(R.string.mcp_transport_sse)) }
                 field(R.string.mcp_bearer_token, "fixture-only-token")
                 field(R.string.mcp_url, "http://other.example.invalid:32123/mcp")
                 await { has(context.getString(R.string.mcp_credentials_cleared)) }

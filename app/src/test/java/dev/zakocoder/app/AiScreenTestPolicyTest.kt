@@ -5,15 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiScreenTestPolicyTest {
-    @Test fun ordinaryAndElevatedDefaultsStillAskForScreenAndSsh() {
+    @Test fun ordinaryAndElevatedDefaultsStillAskForScreen() {
         listOf(AiPolicy(), AiPermissionPresets.apply(AiPolicy(), AiPermissionPreset.Elevated)).forEach { policy ->
-            listOf(AiTool.AndroidTest, AiTool.SshRemote).forEach { tool ->
+            listOf(AiTool.AndroidTest).forEach { tool ->
                 assertEquals(AiPermission.Ask, policy.permission(tool))
             }
         }
     }
-    @Test fun explicitAdvancedAllowIsHonoredForScreenAndSsh() {
-        listOf(AiTool.AndroidTest, AiTool.SshRemote).forEach { tool ->
+    @Test fun explicitAdvancedAllowIsHonoredForScreen() {
+        listOf(AiTool.AndroidTest).forEach { tool ->
             AiPermission.entries.forEach { default ->
                 val policy = AiPolicy(default, mapOf(tool to AiPermission.Allow))
                 assertEquals(AiPermission.Allow, policy.permission(tool))
@@ -23,7 +23,7 @@ class AiScreenTestPolicyTest {
         }
     }
     @Test fun explicitDenyWinsOverAllowDefaultAndPresetsPreserveIt() {
-        listOf(AiTool.AndroidTest, AiTool.SshRemote).forEach { tool ->
+        listOf(AiTool.AndroidTest).forEach { tool ->
             val denied = AiPolicy(AiPermission.Allow, mapOf(tool to AiPermission.Deny))
             assertEquals(AiPermission.Deny, denied.permission(tool))
             listOf(AiPermissionPreset.Normal, AiPermissionPreset.Elevated).forEach { preset ->

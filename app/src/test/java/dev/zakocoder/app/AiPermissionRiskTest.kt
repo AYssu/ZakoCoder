@@ -15,7 +15,6 @@ class AiPermissionRiskTest {
         assertEquals(AiPermissionRisk.WorkspaceWrite, risk(AiTool.EditFile))
         assertEquals(AiPermissionRisk.Unknown, risk(AiTool.SendTerminalInput, "text" to "pwd"))
         assertEquals(AiPermissionRisk.Unknown, risk(AiTool.UseMcp, "method" to "tools/call"))
-        assertEquals(AiPermissionRisk.Unknown, risk(AiTool.SshRemote, "action" to "read_file"))
     }
 
     @Test fun onlyLiteralShellBuiltinsAreAutomaticAndExternalExecutablesNeverTrustPath() {

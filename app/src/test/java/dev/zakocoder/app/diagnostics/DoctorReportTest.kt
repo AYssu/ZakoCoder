@@ -3,7 +3,6 @@ package dev.zakocoder.app.diagnostics
 import dev.zakocoder.app.WorkbenchState
 import dev.zakocoder.app.ai.*
 import dev.zakocoder.app.mcp.*
-import dev.zakocoder.app.ssh.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -67,11 +66,10 @@ class DoctorReportTest {
             proxyDisplay = secret, toolCheckError = secret),
             McpState(servers = listOf(McpServer(name = secret, transport = McpTransport.StreamableHttp,
                 url = "https://$secret.invalid", headers = mapOf("Authorization" to secret), enabled = true)),
-                connections = mapOf(secret to McpConnection(McpConnectionStatus.Failed, secret)), error = secret),
-            SshState(profiles = listOf(SshProfile(secret, secret, username = secret, workingDirectory = secret)), error = secret))
+                connections = mapOf(secret to McpConnection(McpConnectionStatus.Failed, secret)), error = secret))
         assertFalse(report.toString().contains(secret))
         assertEquals(1, report.getJSONObject("mcp").getInt("failed"))
-        assertTrue(report.getJSONObject("ssh").getBoolean("hasError"))
+        assertFalse(report.has("ssh"))
     }
 
     @Test fun requestAndToolSnapshotsHaveIndependentBounds() {

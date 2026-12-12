@@ -12,7 +12,6 @@ import android.os.SystemClock
 import dev.zakocoder.app.WorkbenchState
 import dev.zakocoder.app.ai.AiState
 import dev.zakocoder.app.mcp.McpState
-import dev.zakocoder.app.ssh.SshState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,7 +23,7 @@ import org.json.JSONObject
 data class DoctorState(val busy: Boolean = false, val ready: Boolean = false,
     val error: Boolean = false, val warningCount: Int = 0)
 
-internal data class DoctorInput(val ai: AiState, val workbench: WorkbenchState, val mcp: McpState, val ssh: SshState)
+internal data class DoctorInput(val ai: AiState, val workbench: WorkbenchState, val mcp: McpState)
 
 /** Local, user-initiated diagnostics. Does not probe services, load credentials or interrupt an active task. */
 class DoctorController internal constructor(private val context: Context, private val snapshot: suspend () -> DoctorInput) {
@@ -57,7 +56,7 @@ class DoctorController internal constructor(private val context: Context, privat
             val report = JSONObject().put("schemaVersion", 1).put("createdAt", now)
                 .put("app", app()).put("system", system)
                 .put("ai", DoctorReport.ai(current, now))
-                .put("components", DoctorReport.components(input.workbench, input.mcp, input.ssh))
+                .put("components", DoctorReport.components(input.workbench, input.mcp))
                 .put("events", JSONObject().put("droppedThisProcess", events.droppedEvents)
                     .put("writeFailuresThisProcess", events.writeFailures).put("retentionDays", 7)
                     .put("maximumFilesBytes", 524288))

@@ -9,6 +9,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.zakocoder.app.R
@@ -66,13 +68,25 @@ internal class ModelOptionsDraft(profile: AiProfile?) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ModelOptions(draft: ModelOptionsDraft, profile: AiProfile?, editable: Boolean, protocol: AiApiProtocol = profile?.protocol ?: AiApiProtocol.ChatCompletions, changed: () -> Unit) {
+internal fun ModelOptions(draft: ModelOptionsDraft, profile: AiProfile?, editable: Boolean, protocol: AiApiProtocol = profile?.protocol ?: AiApiProtocol.ChatCompletions,
+    generationContent: (@Composable ColumnScope.() -> Unit)? = null, hasError: Boolean = false, changed: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    WorkbenchTextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.ai_options_title), Modifier.weight(1f)); WorkbenchIcon(if (open) Glyph.Down else Glyph.Next)
+    val disclosure = stringResource(if (open) R.string.copy_help_collapse else R.string.copy_help_expand)
+    WorkbenchCard(onClick = { open = !open }, modifier = Modifier.semantics { stateDescription = disclosure }) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(stringResource(R.string.ai_options_title), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            WorkbenchIcon(if (open) Glyph.ChevronDown else Glyph.Next, Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
-    if (!open) return
+    if (!open) {
+        if (hasError || !draft.valid()) Text(stringResource(R.string.ai_options_invalid),
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        generationContent?.invoke(this)
         WindowDropdownPreference(
             title = stringResource(R.string.ai_options_thinking),
             summary = stringResource(R.string.ai_options_thinking_hint),

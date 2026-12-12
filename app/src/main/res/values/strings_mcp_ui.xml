@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mcp_ui_http_hint">使用 HTTP 请求与服务通信，适合新的 MCP 服务。</string>
+    <string name="mcp_ui_sse_hint">连接旧版 SSE 服务；请填写服务提供的 SSE 地址。</string>
+</resources>
