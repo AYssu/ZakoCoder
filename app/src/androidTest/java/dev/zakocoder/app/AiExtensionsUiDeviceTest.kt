@@ -162,6 +162,27 @@ class AiExtensionsUiDeviceTest {
             await("Private workbench ready") {
                 !workbench.state.value.loading && !workbench.ai.models.state.value.loading && !workbench.mcp.state.value.loading
             }
+            withContext(Dispatchers.IO) {
+                assertEquals("Fixture files remain isolated", File(fixture.root, "files").canonicalFile, privateContext.filesDir.canonicalFile)
+                assertEquals("Fixture workspaces remain isolated", File(fixture.root, "files/workspaces").canonicalFile, workbench.runtime.workspaces.canonicalFile)
+                assertTrue("No project registry data before opening the native shell", workbench.projects.load().isEmpty())
+            }
+            assertTrue("No loaded project before opening the native shell", workbench.state.value.projects.isEmpty())
+            suspend fun assertOnlyInternalChatOwner() {
+                await("Native shell creates exactly one private general-chat owner") {
+                    !workbench.state.value.busy && workbench.state.value.projects.size == 1 &&
+                        workbench.state.value.projects.single().general
+                }
+                val state = workbench.state.value
+                assertTrue("Global extensions require no user workspace", state.workspaces.isEmpty())
+                val internalOwner = state.projects.single()
+                assertTrue("Only the shell's internal chat owner exists", internalOwner.general)
+                withContext(Dispatchers.IO) {
+                    assertEquals("Internal owner stays inside the isolated fixture",
+                        File(privateContext.filesDir, "workspaces/${internalOwner.id}").canonicalFile,
+                        workbench.projects.directory(internalOwner.id).canonicalFile)
+                }
+            }
             withContext(Dispatchers.IO) { warmDeviceActivity() }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 for (dark in listOf(false, true)) {
@@ -177,21 +198,32 @@ class AiExtensionsUiDeviceTest {
                     click(context.getString(R.string.app_navigation_open))
                     click(context.getString(R.string.ai_skills))
                     await("Global Skill scope") { find(context.getString(R.string.extensions_global_scope)) != null }
-                    assertTrue(workbench.state.value.projects.isEmpty())
+                    assertOnlyInternalChatOwner()
+                    click(context.getString(R.string.ai_skills_add_menu))
+                    await("Skill add menu") { find(context.getString(R.string.ai_skill_add_custom)) != null }
                     assertTrue(control(context.getString(R.string.ai_skill_add_custom)).isEnabled)
                     screenshot("global-skill-$suffix")
                     click(context.getString(R.string.ai_skill_add_custom))
                     await("Global Skill form without workspace") { edit(context.getString(R.string.ai_skill_custom_name)) != null }
                     screenshot("global-skill-editor-$suffix")
                     click(context.getString(R.string.close))
+                    await("Skill editor closes to its own library") {
+                        edit(context.getString(R.string.ai_skill_custom_name)) == null &&
+                            clickable(context.getString(R.string.ai_extensions_back)) != null
+                    }
                     click(context.getString(R.string.ai_extensions_back))
-                    click(context.getString(R.string.app_navigation_open))
+                    // Detail dismissal restores the retained open drawer, rather than
+                    // closing and reopening it through the assistant navigation button.
+                    await("Skill library returns to the retained drawer") {
+                        find(context.getString(R.string.extensions_global_scope)) == null &&
+                            clickable(context.getString(R.string.mcp_title)) != null
+                    }
                     click(context.getString(R.string.mcp_title))
                     await("Global MCP scope") { find(context.getString(R.string.extensions_global_scope)) != null }
                     screenshot("global-mcp-$suffix")
                     click(context.getString(R.string.mcp_design_add_server))
                     await("MCP URL editor") { edit(context.getString(R.string.mcp_url)) != null }
-                    assertNotNull("HTTP is the default transport", find(context.getString(R.string.mcp_design_http)))
+                    assertNotNull("HTTP is the default transport", find(context.getString(R.string.mcp_transport_http)))
                     screenshot("global-mcp-editor-$suffix")
                     field("Fixture $suffix", context.getString(R.string.mcp_name))
                     field("http://localhost:12345/mcp", context.getString(R.string.mcp_url))
@@ -200,7 +232,7 @@ class AiExtensionsUiDeviceTest {
                     val saved = workbench.mcp.state.value.servers.single()
                     assertEquals(dev.zakocoder.app.mcp.McpTransport.StreamableHttp, saved.transport)
                     assertFalse(saved.enabled)
-                    assertTrue(workbench.state.value.projects.isEmpty())
+                    assertOnlyInternalChatOwner()
                     screenshot("global-mcp-saved-$suffix")
                     click(context.getString(R.string.mcp_edit))
                     click(context.getString(R.string.mcp_design_protocol))
@@ -221,13 +253,21 @@ class AiExtensionsUiDeviceTest {
                             dev.zakocoder.app.ui.OnboardingPage(workbench, state, onComplete = {})
                         }
                     } }
+                    // setContent schedules a new tree; do not search the preceding
+                    // drawer while the setup step has not rendered its first frame.
+                    instrumentation.waitForIdleSync()
+                    await("Setup Skill step is rendered before searching its long list") {
+                        find(context.getString(R.string.setup_skills_title)) != null &&
+                            find(context.getString(R.string.setup_step, 4, 7)) != null
+                    }
+                    screenshot("global-setup-skill-step-$suffix")
                     reveal(context.getString(R.string.setup_manage_skills))
                     click(context.getString(R.string.setup_manage_skills))
                     await("Setup opens global Skill library without workspace") {
                         find(context.getString(R.string.extensions_global_scope)) != null
                     }
                     screenshot("global-setup-skills-$suffix")
-                    assertTrue(workbench.state.value.projects.isEmpty())
+                    assertOnlyInternalChatOwner()
                     assertEquals(0, fixture.server.requestCount)
                     assertTrue(workbench.state.value.sessions.isEmpty())
                 }

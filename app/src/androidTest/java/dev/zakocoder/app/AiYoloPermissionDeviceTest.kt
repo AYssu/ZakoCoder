@@ -39,8 +39,8 @@ class AiYoloPermissionDeviceTest {
         override fun getNoBackupFilesDir() = File(f.root, "yolo-private").apply { mkdirs() }
     }
     private fun controller(f: AiDeviceTest.Fixture, packages: () -> Map<CapabilityPackage, String> = {
-        mapOf(CapabilityPackage.Screen to "screen-generation", CapabilityPackage.Ssh to "ssh-generation")
-    }, mcp: suspend () -> Unit = {}, screen: () -> Unit = {}, ssh: () -> Unit = {},
+        mapOf(CapabilityPackage.Screen to "screen-generation")
+    }, mcp: suspend () -> Unit = {}, screen: () -> Unit = {},
         lease: () -> String? = { "device-task-lease" }, authorize: () -> String = { "device-task-lease" }) =
         AiController(context(f), { File(f.root, "project-$it").apply { mkdirs() } }, { _, _ -> false },
             { _, _ -> error("This test never runs shell commands") }, {}, {}, f.transport, f.config, history = f.history,
@@ -49,8 +49,7 @@ class AiYoloPermissionDeviceTest {
             mcpTool = { _, _ -> mcp(); "{}" },
             screenTestTool = { _, _, _ -> screen(); ScreenTestResult("Screen fixture observed") },
             screenTestLease = { lease() },
-            screenTestAuthorize = { _, _ -> authorize() },
-            sshTool = { _, _, _ -> ssh(); JSONObject().put("fixture", true) })
+            screenTestAuthorize = { _, _ -> authorize() })
     private suspend fun done(ai: AiController) {
         await("task finished without pending tool approval") { !ai.state.value.active || ai.state.value.approval != null }
         assertNull("YOLO must not leave tool approval pending", ai.state.value.approval)
@@ -58,24 +57,24 @@ class AiYoloPermissionDeviceTest {
         assertEquals(AiPhase.Completed, ai.state.value.phase)
     }
 
-    @Test(timeout = 120000) fun yoloAutomaticallyAllowsMcpScreenAndSshAtRealAuthorizationGate() = runBlocking {
+    @Test(timeout = 120000) fun yoloAutomaticallyAllowsMcpScreenAtRealAuthorizationGate() = runBlocking {
         AiDeviceTest.Fixture(base).use { f ->
-            var mcp = 0; var screen = 0; var ssh = 0
+            var mcp = 0; var screen = 0
             lateinit var ai: AiController
-            main { ai = controller(f, mcp = { mcp++ }, screen = { screen++ }, ssh = { ssh++ }); ai.select("yolo-tools") }
+            main { ai = controller(f, mcp = { mcp++ }, screen = { screen++ }); ai.select("yolo-tools") }
             ready(ai); preset(ai, AiPermissionPreset.Yolo)
-            f.enqueue(calls = listOf(call("use_mcp"), call("android_test", "status"), call("ssh_remote")))
-            f.enqueue("All three configured fixture tools executed")
+            f.enqueue(calls = listOf(call("use_mcp"), call("android_test", "status")))
+            f.enqueue("Both configured fixture tools executed")
             main { assertTrue(ai.send("Exercise configured tools")) }; done(ai)
-            assertEquals(1, mcp); assertEquals(1, screen); assertEquals(1, ssh)
-            assertEquals(3, ai.state.value.events.size)
+            assertEquals(1, mcp); assertEquals(1, screen)
+            assertEquals(2, ai.state.value.events.size)
             ai.state.value.events.forEach { event ->
                 assertEquals(AiToolStatus.Succeeded, event.status)
                 assertEquals(AiPermission.Allow, event.permission)
                 assertEquals(R.string.ai_permission_yolo_rule, event.permissionSource)
             }
             val restored = withContext(Dispatchers.IO) { requireNotNull(f.history.load("yolo-tools").state) }
-            assertEquals(3, restored.events.size)
+            assertEquals(2, restored.events.size)
             restored.events.forEach { assertEquals(R.string.ai_permission_yolo_rule, it.permissionSource) }
         }
     }
@@ -131,9 +130,9 @@ class AiYoloPermissionDeviceTest {
         AiDeviceTest.Fixture(base).use { f ->
             var operations = 0
             lateinit var ai: AiController
-            main { ai = controller(f, packages = { emptyMap() }, screen = { operations++ }, ssh = { operations++ }); ai.select("yolo-disabled-packages") }
+            main { ai = controller(f, packages = { emptyMap() }, screen = { operations++ }); ai.select("yolo-disabled-packages") }
             ready(ai); preset(ai, AiPermissionPreset.Yolo)
-            f.enqueue(calls = listOf(call("android_test"), call("ssh_remote")))
+            f.enqueue(calls = listOf(call("android_test")))
             f.enqueue("Disabled packages were not operated")
             main { assertTrue(ai.send("Check unavailable capabilities")) }; done(ai)
             assertEquals(0, operations)

@@ -7,7 +7,7 @@
     <string name="ai_permission_preset_elevated_desc">自动执行可判定为低风险的操作，包括打开网页；可能危险或无法确定影响时询问。已有禁止项保留。</string>
     <string name="ai_permission_advanced_show">展开高级工具规则</string>
     <string name="ai_permission_advanced_hide">收起高级工具规则</string>
-    <string name="ai_permission_preset_warning">将为「%1$s」启用智能批准，低风险工作区操作可自动执行；无法确定影响的命令、脚本及外部操作仍需审批。已有禁止规则保留。风险判断不等于安全沙箱，系统授权和 SSH 主机信任仍独立管理。</string>
+    <string name="ai_permission_preset_warning">将为「%1$s」启用智能批准，低风险工作区操作可自动执行；无法确定影响的命令、脚本及外部操作仍需审批。已有禁止规则保留。风险判断不等于安全沙箱，系统授权仍独立管理。</string>
     <string name="ai_permission_preset_readonly">只读</string>
     <string name="ai_permission_preset_readonly_desc">自动读取工作区；修改文件、执行命令或联网前询问。</string>
     <string name="ai_permission_normal_warning">将为「%1$s」自动批准读取和工作区内文件修改；联网、外部操作及无法确定影响的命令仍需审批。已有禁止规则保留。</string>

@@ -31,11 +31,10 @@ class AiCapabilityPackagesDeviceTest {
             { _, _ -> error("No command expected") }, {}, {}, f.transport, f.config, history = f.history,
             capabilitySnapshot = { packages() },
             screenTestTool = { _, _, _ -> executed(CapabilityPackage.Screen); ScreenTestResult("screen status") },
-            screenTestLease = { "selected-target" },
-            sshTool = { _, _, _ -> executed(CapabilityPackage.Ssh); JSONObject().put("connected", false) })
+            screenTestLease = { "selected-target" })
     }
     private fun call(kind: CapabilityPackage) = AiCall("optional-${kind.wire}",
-        if (kind == CapabilityPackage.Screen) "android_test" else "ssh_remote",
+        "android_test",
         JSONObject().put("action", "status").put("reason", "Check selected capability").toString())
     private fun request(f: AiDeviceTest.Fixture): JSONObject =
         JSONObject(requireNotNull(f.server.takeRequest(5, TimeUnit.SECONDS)).body.readUtf8())
@@ -57,7 +56,7 @@ class AiCapabilityPackagesDeviceTest {
     }
 
     @Test(timeout = 180000) fun eachEnabledPackageAddsOnlyItsOwnSchemaAndInstructions() = runBlocking {
-        for (kind in listOf(CapabilityPackage.Screen, CapabilityPackage.Ssh)) AiDeviceTest.Fixture(base).use { f ->
+        for (kind in listOf(CapabilityPackage.Screen)) AiDeviceTest.Fixture(base).use { f ->
             lateinit var ai: AiController
             main { ai = controller(f, { mapOf(kind to "enabled-session") }); ai.select("packages-${kind.wire}") }; ready(ai)
             f.enqueue("Explanation without operating devices")
@@ -65,14 +64,14 @@ class AiCapabilityPackagesDeviceTest {
             val body = request(f)
             val system = body.getJSONArray("messages").getJSONObject(0).getString("content")
             assertEquals(kind == CapabilityPackage.Screen, "android_test" in names(body))
-            assertEquals(kind == CapabilityPackage.Ssh, "ssh_remote" in names(body))
+            assertFalse("ssh_remote" in names(body))
             assertEquals(kind == CapabilityPackage.Screen, system.contains("android_test"))
-            assertEquals(kind == CapabilityPackage.Ssh, system.contains("ssh_remote"))
+            assertFalse(system.contains("ssh_remote"))
         }
     }
 
     @Test(timeout = 180000) fun unsolicitedDisabledCallsCannotReachEitherExecutor() = runBlocking {
-        for (kind in listOf(CapabilityPackage.Screen, CapabilityPackage.Ssh)) AiDeviceTest.Fixture(base).use { f ->
+        for (kind in listOf(CapabilityPackage.Screen)) AiDeviceTest.Fixture(base).use { f ->
             var executed = 0
             lateinit var ai: AiController
             main { ai = controller(f, { emptyMap() }) { executed++ }; ai.select("disabled-${kind.wire}") }; ready(ai)
@@ -85,7 +84,7 @@ class AiCapabilityPackagesDeviceTest {
     }
 
     @Test(timeout = 180000) fun approvalCannotReviveDisabledThenReenabledPackageLease() = runBlocking {
-        for (kind in listOf(CapabilityPackage.Screen, CapabilityPackage.Ssh)) AiDeviceTest.Fixture(base).use { f ->
+        for (kind in listOf(CapabilityPackage.Screen)) AiDeviceTest.Fixture(base).use { f ->
             var packages = mapOf(kind to "before-approval")
             var executed = 0
             lateinit var ai: AiController
@@ -101,7 +100,7 @@ class AiCapabilityPackagesDeviceTest {
             assertTrue(ai.state.value.events.single().output.contains(base.getString(R.string.ai_capability_disabled)))
             request(f)
             val after = request(f)
-            assertFalse(names(after).contains(if (kind == CapabilityPackage.Screen) "android_test" else "ssh_remote"))
+            assertFalse(names(after).contains("android_test"))
         }
     }
 }

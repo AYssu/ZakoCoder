@@ -20,7 +20,7 @@ class AiPermissionPresetsTest {
         val elevated = AiPermissionPresets.apply(AiPolicy(), AiPermissionPreset.Elevated)
         assertEquals(AiPermissionPreset.Elevated, AiPermissionPresets.matching(elevated))
         assertEquals(AiPermission.Allow, elevated.permission(AiTool.Browser, AiPermissionRisk.NetworkRead))
-        listOf(AiTool.UseMcp, AiTool.AndroidTest, AiTool.SshRemote, AiTool.RunCommand).forEach {
+        listOf(AiTool.UseMcp, AiTool.AndroidTest, AiTool.RunCommand).forEach {
             assertEquals(AiPermission.Ask, elevated.permission(it, AiPermissionRisk.Unknown))
         }
     }

@@ -146,13 +146,11 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     val mcp = dev.zakocoder.app.mcp.McpController(context, scope,
         canModify = { !aiActive() && !aiRestoring() && !mutable.value.busy && !projectTasksActive() })
     val capabilityPackages = dev.zakocoder.app.capabilities.CapabilityPackages(context, ::capabilityChanged)
-    val ssh = dev.zakocoder.app.ssh.SshController(context)
     private fun capabilityChanged(id: String, kind: dev.zakocoder.app.capabilities.CapabilityPackage) {
-        if (ai.state.value.active && (kind != dev.zakocoder.app.capabilities.CapabilityPackage.Ssh || ai.state.value.projectId == id)) ai.stop()
+        if (ai.state.value.active) ai.stop()
         when (kind) {
             dev.zakocoder.app.capabilities.CapabilityPackage.Screen -> screenTests.stop()
             dev.zakocoder.app.capabilities.CapabilityPackage.DeviceShell -> deviceAccess.stop()
-            dev.zakocoder.app.capabilities.CapabilityPackage.Ssh -> ssh.stop()
             dev.zakocoder.app.capabilities.CapabilityPackage.Browser -> browser.close()
         }
     }
@@ -221,15 +219,6 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
                 .put("stderr", result.stderr.takeLast(16000)).put("timed_out", result.timedOut)
                 .put("truncated", result.truncated || result.stdout.length > 30000 || result.stderr.length > 16000).toString()
         },
-        sshDescription = { id -> ssh.state.value.profiles.singleOrNull { it.id == id }?.let { "${it.username}@${it.host}:${it.port} · ${it.workingDirectory}" } ?: id },
-        sshTool = { id, args, approved ->
-            check(ai.state.value.active && ai.state.value.projectId == id)
-            check(mutable.value.projects.any { it.id == id })
-            check(capabilityPackages.enabled(id, dev.zakocoder.app.capabilities.CapabilityPackage.Ssh))
-            val current = capabilityPackages.snapshot(id)[dev.zakocoder.app.capabilities.CapabilityPackage.Ssh]
-            check(approved != null && approved.substringBefore('|') == current)
-            ssh.execute(id, args, expectedConfiguration = approved.substringAfter('|'))
-        },
         screenTestTool = { id, args, lease ->
             check(capabilityPackages.enabled(id, dev.zakocoder.app.capabilities.CapabilityPackage.Screen))
             check(ai.state.value.active && ai.state.value.projectId == id)
@@ -277,7 +266,6 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         val access = deviceAccess.state.value
         return capabilityPackages.snapshot(id).mapNotNull { (kind, token) ->
             when (kind) {
-                dev.zakocoder.app.capabilities.CapabilityPackage.Ssh -> kind to (token + "|" + (ssh.configurationLease(id) ?: "unconfigured"))
                 dev.zakocoder.app.capabilities.CapabilityPackage.Screen ->
                     if (access.loaded && access.mode == dev.zakocoder.app.device.DeviceMode.Root) kind to (token + "|" + deviceAccess.generation) else null
                 dev.zakocoder.app.capabilities.CapabilityPackage.DeviceShell ->
@@ -367,7 +355,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     }
     val doctor = dev.zakocoder.app.diagnostics.DoctorController(context) {
         withContext(Dispatchers.Main.immediate) {
-            dev.zakocoder.app.diagnostics.DoctorInput(ai.state.value, state.value, mcp.state.value, ssh.state.value)
+            dev.zakocoder.app.diagnostics.DoctorInput(ai.state.value, state.value, mcp.state.value)
         }
     }
     private fun terminalItems(): List<TerminalItem> = terminal.sessions.toList()
@@ -397,13 +385,6 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
                 if (notice != null && !activityVisible) taskNotifications.show(task, notice)
             }
         }
-        val initialSsh = scope.launch {
-            try { ssh.load() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: dev.zakocoder.app.ssh.SshException) {
-                // Optional SSH storage failure is already exposed by its controller; local work stays available.
-            }
-        }
         scope.launch { mcp.state.collect { if (it.running) service() else releaseService() } }
         // A Git operation spans several commands and credential cleanup. Keep ownership
         // and the foreground service through the gaps between individual guest processes.
@@ -427,7 +408,6 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
                 val selected = withContext(Dispatchers.IO) { projects.selected() }
                 // The first AI task freezes these identities. Publish readiness only after
                 // their parallel disk loads finish, never with a transient empty/unconfigured lease.
-                initialSsh.join()
                 capabilityPackages.state.first { it.loaded }
                 mutable.update { it.copy(loading = false, onboarding = data.onboarding, projects = data.projects,
                     settings = data.settings, proxyDisplay = data.proxyDisplay, installed = data.installed,
@@ -1230,7 +1210,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         terminal.create(project.id, project.name, prepared)
     }
     fun closeTerminal(id: String) { scope.launch { terminal.close(id); releaseService() } }
-    fun stopAll() { floating.close(); browser.stop(); ssh.stop(); screenTests.stop(); deviceAccess.stop(); virtualScreen.stop(); git.stop(); projectTasks.stop(); ai.stop(); mcp.closeAll(); scope.launch { toolCheckPending = false; operation?.cancelAndJoin(); toolCheckPending = false; toolCheckJob?.cancelAndJoin(); terminal.closeAll(); releaseService() } }
+    fun stopAll() { floating.close(); browser.stop(); screenTests.stop(); deviceAccess.stop(); virtualScreen.stop(); git.stop(); projectTasks.stop(); ai.stop(); mcp.closeAll(); scope.launch { toolCheckPending = false; operation?.cancelAndJoin(); toolCheckPending = false; toolCheckJob?.cancelAndJoin(); terminal.closeAll(); releaseService() } }
     fun referenceAi(projectId: String, reference: dev.zakocoder.app.ai.AiReference): Boolean {
         val accepted = ai.referenceProject(projectId, reference)
         if (!accepted) mutable.update { it.copy(message = ai.state.value.error.ifBlank { context.getString(R.string.ai_reference_error) }, messageIsError = true) }

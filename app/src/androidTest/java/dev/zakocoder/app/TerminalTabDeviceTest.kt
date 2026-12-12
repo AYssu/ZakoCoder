@@ -51,6 +51,7 @@ class TerminalTabDeviceTest {
                 assertTrue("Preinstalled shell required", File(runtime.root, shell.executable.removePrefix("/")).isFile)
                 check(root.mkdirs())
                 File(isolated.root, shell.executable.removePrefix("/")).apply { parentFile!!.mkdirs(); writeText("fixture") }
+                File(isolated.root, "etc/group").apply { parentFile!!.mkdirs(); writeText("root:x:0:\n") }
                 isolated.prepareTerminal(settings)
                 // Exercise the actual managed startup script with a cold, private completion cache.
                 // Never source a user's startup file or alter their existing completion cache.

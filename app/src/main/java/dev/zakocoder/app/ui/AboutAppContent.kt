@@ -42,7 +42,7 @@ internal fun installedAppVersion(): String {
 }
 
 @Composable
-internal fun AboutAppContent(version: String, onSshLicense: () -> Unit) {
+internal fun AboutAppContent(version: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(color = BrandFill, shape = RoundedCornerShape(12.dp)) {
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { WorkbenchBrandMark(Modifier.fillMaxSize()) }
@@ -56,7 +56,6 @@ internal fun AboutAppContent(version: String, onSshLicense: () -> Unit) {
     CommunityEntry()
     CopyHelp(stringResource(R.string.about_license_summary), stringResource(R.string.about_license_components))
     LicenseOriginalsEntry()
-    SshLicenseEntry(onSshLicense)
 }
 
 @Composable

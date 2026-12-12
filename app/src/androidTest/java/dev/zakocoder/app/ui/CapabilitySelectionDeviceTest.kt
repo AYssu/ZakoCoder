@@ -228,11 +228,11 @@ class CapabilitySelectionDeviceTest {
     private fun verifyConfigurationButtons(dark: Boolean) {
         warmDeviceActivity()
         // Root availability is presentation-only here: no controller or shell is authorized.
-        var model by mutableStateOf(CapabilityPackagesUiModel(hasProject = true, screenEnabled = true, rootReady = true))
+        var model by mutableStateOf(CapabilityPackagesUiModel(screenEnabled = true, rootReady = true))
         val details = java.util.concurrent.atomic.AtomicInteger()
         val screenConfigure = context.getString(R.string.virtual_screen_configure)
-        val sshConfigure = context.getString(R.string.capability_ssh_configure)
-        val sshTitle = context.getString(R.string.capability_ssh_title)
+        val shellConfigure = context.getString(R.string.capability_device_shell_configure)
+        val shellTitle = context.getString(R.string.capability_device_shell_title)
         val browserTitle = context.getString(R.string.browser_title)
         val mode = if (dark) "night" else "day"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -243,8 +243,8 @@ class CapabilitySelectionDeviceTest {
                         // Hold the save state until explicitly released, so even fast disks
                         // reproduce the enabled/disabled color flash deterministically.
                         CapabilityPackagesSheet(model, onScreenEnabled = { model = model.copy(screenEnabled = it, busy = true) },
-                            onSshEnabled = { model = model.copy(sshEnabled = it, busy = true) },
-                            onScreenDetails = { details.incrementAndGet() }, onSshDetails = { details.incrementAndGet() },
+                            onDeviceShellEnabled = { model = model.copy(deviceShellEnabled = it, busy = true) },
+                            onScreenDetails = { details.incrementAndGet() }, onPermissions = { details.incrementAndGet() },
                             onDismiss = {}, fullPage = true,
                             onBrowserEnabled = { model = model.copy(browserEnabled = it, busy = true) },
                             contentPadding = WindowInsets.systemBars.asPaddingValues())
@@ -254,11 +254,11 @@ class CapabilitySelectionDeviceTest {
             ui.reveal(screenConfigure)
             ui.await("Virtual screen configuration ready") { controlEnabled(screenConfigure) == true }
             ui.capture("capability-buttons/$mode-idle")
-            tapSwitch(sshTitle)
-            ui.await("SSH save in progress") { model.busy && model.sshEnabled }
+            tapSwitch(shellTitle)
+            ui.await("Device Shell save in progress") { model.busy && model.deviceShellEnabled }
             ui.reveal(screenConfigure)
             assertEquals("Unrelated save must not disable screen configuration", true, controlEnabled(screenConfigure))
-            ui.capture("capability-buttons/$mode-saving-ssh")
+            ui.capture("capability-buttons/$mode-saving-shell")
             tapControl(screenConfigure)
             instrumentation.waitForIdleSync()
             assertEquals(1, details.get())
@@ -268,7 +268,7 @@ class CapabilitySelectionDeviceTest {
             // wrapper is already visible while the switch itself is clipped.
             tapSwitch(browserTitle, enabled = false)
             instrumentation.waitForIdleSync()
-            assertTrue("Disabled browser touch must preserve the pending SSH save", model.busy)
+            assertTrue("Disabled browser touch must preserve the pending device Shell save", model.busy)
             assertFalse(model.browserEnabled)
             assertEquals(ToggleableState.Off, switchState(browserTitle))
             instrumentation.runOnMainSync { model = model.copy(busy = false) }
@@ -277,7 +277,7 @@ class CapabilitySelectionDeviceTest {
             ui.await("Previous save finished") { controlEnabled(browserTitle) == true }
             tapSwitch(browserTitle)
             ui.await("Browser save in progress") { model.busy && model.browserEnabled }
-            for (label in listOf(screenConfigure, sshConfigure)) {
+            for (label in listOf(screenConfigure, shellConfigure)) {
                 ui.reveal(label)
                 assertEquals("Browser save must not disable $label", true, controlEnabled(label))
                 val before = details.get()
@@ -330,7 +330,6 @@ class CapabilitySelectionDeviceTest {
                 CapabilityPackage.DeviceShell to context.getString(R.string.capability_device_shell_title),
                 CapabilityPackage.Screen to context.getString(R.string.virtual_screen_title),
                 CapabilityPackage.Browser to context.getString(R.string.browser_title),
-                CapabilityPackage.Ssh to context.getString(R.string.capability_ssh_title),
             )
             assertEquals(CapabilityPackage.entries.toSet(), labels.keys)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -396,10 +395,7 @@ class CapabilitySelectionDeviceTest {
                 assertSelection(setOf(CapabilityPackage.Screen))
                 tap(CapabilityPackage.DeviceShell)
                 assertSelection(setOf(CapabilityPackage.Screen, CapabilityPackage.DeviceShell))
-                tap(CapabilityPackage.Ssh)
-                assertSelection(setOf(CapabilityPackage.Screen, CapabilityPackage.DeviceShell, CapabilityPackage.Ssh))
                 tap(CapabilityPackage.Screen)
-                tap(CapabilityPackage.Ssh)
                 tap(CapabilityPackage.DeviceShell)
                 tap(CapabilityPackage.Browser)
                 assertSelection(setOf(CapabilityPackage.Browser))
@@ -418,7 +414,6 @@ class CapabilitySelectionDeviceTest {
                 ui.await("Store reloaded") { reloaded.state.value.loaded }
                 assertEquals(setOf(CapabilityPackage.Browser), reloaded.snapshot(id).keys)
                 assertFalse(reloaded.enabled(id, CapabilityPackage.Screen))
-                assertFalse(reloaded.enabled(id, CapabilityPackage.Ssh))
                 assertFalse(reloaded.enabled(id, CapabilityPackage.DeviceShell))
                 // Disable browser, then re-enable and disable each other capability independently.
                 tap(CapabilityPackage.Browser)

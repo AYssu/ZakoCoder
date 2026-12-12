@@ -1,5 +1,7 @@
 # 能力包验收记录
 
+> 历史验收记录：下文的原生 SSH 页面、JSch 与 `ssh_remote` 属于旧实现，当前已移除。现在的 SSH 入口为「环境 → 工具包 → SSH 客户端」，使用 Ubuntu OpenSSH；本记录不作为新入口的验收证明。
+
 日期：2026-10-30。基线 `56d8608`；本地功能分支 `feat/android-screen-testing`。本记录覆盖两个独立能力包及其 AI 接线，屏幕后端此前的验证见 [屏幕测试验收](SCREEN_TESTING_VALIDATION.md)。
 
 ## 隔离与方法

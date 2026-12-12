@@ -48,7 +48,7 @@
     <string name="setup_permissions_system">文件、通知与应用安装</string>
     <string name="setup_permissions_system_hint">分别用于绑定本地源码、显示运行状态，以及安装你构建的 APK。</string>
     <string name="setup_permissions_optional">设备调试与后台运行</string>
-    <string name="setup_permissions_optional_hint">虚拟屏幕与设备 Shell 使用 Root 权限；Ubuntu、网页与 SSH 不需要 Root。</string>
+    <string name="setup_permissions_optional_hint">虚拟屏幕与设备 Shell 使用 Root 权限；Ubuntu 与网页不需要 Root。</string>
     <string name="setup_manage_permissions">逐项查看和授权</string>
     <string name="setup_permissions_no_force">基础模式按需逐项授权；Root 模式会尝试配置可用权限。之后可从设置中的权限配置调整，AI 工具审批独立管理。</string>
     <string name="setup_ready_title">从一次对话开始</string>

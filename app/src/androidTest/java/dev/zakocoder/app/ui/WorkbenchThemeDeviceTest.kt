@@ -172,7 +172,7 @@ class WorkbenchThemeDeviceTest {
                                             when (page) {
                                                 "skills", "mcp" -> AiExtensionsPage(workbench, workbench.state.collectAsState().value,
                                                     initialTab = if (page == "skills") 0 else 1, standalone = true, contentPadding = padding) {}
-                                                "capabilities" -> CapabilityPackagesSheet(CapabilityPackagesUiModel(), {}, {}, {}, {}, {}, fullPage = true, contentPadding = padding)
+                                                "capabilities" -> CapabilityPackagesSheet(CapabilityPackagesUiModel(), {}, {}, {}, fullPage = true, contentPadding = padding)
                                                 "memory" -> AgentMemoryPage(workbench.ai.memory, contentPadding = padding) {}
                                                 "models" -> AiModelsPage(workbench.ai, contentPadding = padding) {}
                                                 "editor" -> AiModelEditor(workbench.ai, null, contentPadding = padding) {}
@@ -196,8 +196,7 @@ class WorkbenchThemeDeviceTest {
                         }
                         assertColor(R.string.ai_skills, foreground.toArgb())
                         val skills = workbench.ai.globalSkills.value
-                        assertColor(context.getString(R.string.ai_skills_selected, skills.enabledSkills.size, AiSkills.MAX_ENABLED), foreground.toArgb())
-                        assertColor(R.string.ai_skill_on_demand, nativeForeground.toArgb())
+                        assertColor(context.getString(R.string.ai_skills_selected, skills.enabledSkills.size, AiSkills.MAX_ENABLED), secondary.toArgb())
                         assertTrue("Native preference title remains readable", ColorUtils.calculateContrast(nativeForeground.toArgb(), background.toArgb()) >= 4.5)
                         assertColor(R.string.extensions_global_scope, secondary.toArgb())
                         capture("skills")
@@ -208,6 +207,10 @@ class WorkbenchThemeDeviceTest {
                         capture("custom-skill")
                         ui.setField(R.string.ai_skills_search, "no-such-skill-theme-check")
                         assertColor(R.string.ai_skills_empty, foreground.toArgb())
+
+                        ui.click(R.string.ai_skills_settings)
+                        assertColor(R.string.ai_skill_on_demand, nativeForeground.toArgb())
+                        capture("skill-settings")
 
                         render("mcp")
                         assertColor(R.string.mcp_title, foreground.toArgb())

@@ -9,9 +9,6 @@ import android.os.Build
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.text.selection.SelectionContainer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -147,20 +144,6 @@ internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels:
         LaunchedEffect(Unit) { workbench.ai.refreshUsageStatistics() }
         AiFullScreen(stringResource(R.string.ai_usage_dashboard), { usageOpen = false }) {
             AiUsageDashboard(usage, state.projects.associate { it.id to it.name }, workbench.ai::refreshUsageStatistics)
-        }
-    }
-    var sshLicenseOpen by remember { mutableStateOf(false) }
-    if (sshLicenseOpen) {
-        var licenseFailed by remember { mutableStateOf(false) }
-        val license by produceState<String?>(initialValue = null) {
-            try {
-                value = withContext(Dispatchers.IO) {
-                    context.assets.open("licenses/JSch-BSD.txt").bufferedReader().use { it.readText() }
-                }
-            } catch (_: java.io.IOException) { licenseFailed = true }
-        }
-        WorkbenchSheet(stringResource(R.string.ssh_license_title), { sshLicenseOpen = false }) {
-            SshLicensePanel(license, licenseFailed)
         }
     }
     var capabilityPackagesOpen by remember { mutableStateOf(false) }
@@ -316,7 +299,7 @@ internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels:
                         onSelectedIndexChange = { source = AptSource.entries[it] }, enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         insideMargin = PaddingValues(horizontal = 12.dp, vertical = 12.dp))
-                    "about" -> AboutAppContent(installedVersion) { sshLicenseOpen = true }
+                    "about" -> AboutAppContent(installedVersion)
                     "notifications" -> {
                         Text(stringResource(notificationStatus.label()), color = if (notificationStatus == RunningNotificationStatus.Available) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                         Text(stringResource(R.string.notification_help))
@@ -364,24 +347,4 @@ internal fun RunningNotificationStatus.label(): Int = when (this) {
     RunningNotificationStatus.ChannelBlocked -> R.string.notification_channel_blocked
     RunningNotificationStatus.Available -> R.string.notifications_granted
     RunningNotificationStatus.Unknown -> R.string.notification_status_unknown
-}
-
-
-@Composable
-internal fun SshLicenseEntry(onClick: () -> Unit) {
-    WorkbenchSecondaryButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(stringResource(R.string.ssh_license_entry))
-    }
-}
-
-@Composable
-internal fun SshLicensePanel(license: String?, failed: Boolean = false) {
-    Text(stringResource(R.string.ssh_license_component), style = MaterialTheme.typography.bodyMedium)
-    Text(stringResource(R.string.ssh_license_location), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    when {
-        failed -> CapabilityNotice(stringResource(R.string.ssh_license_failed), error = true)
-        license == null -> Text(stringResource(R.string.loading), style = MaterialTheme.typography.bodySmall)
-        else -> SelectionContainer { Text(license, style = MaterialTheme.typography.bodySmall) }
-    }
 }

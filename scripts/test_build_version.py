@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
+import re
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,21 @@ from scripts.build_version import EPOCH, MAX_VERSION_CODE, resolve_version
 
 
 class BuildVersionTest(unittest.TestCase):
+    def test_local_and_action_default_versions_resolve_to_same_identity(self):
+        root = Path(__file__).resolve().parents[1]
+        properties = (root / "gradle.properties").read_text(encoding="utf-8")
+        base = re.search(r"^baseVersion=(.+)$", properties, re.MULTILINE).group(1)
+        for name in ("build-apk.yml", "publish-beta.yml"):
+            workflow = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            version_input = workflow.split("      version:\n", 1)[1].split("        type: string", 1)[0]
+            default = re.search(r"^        default: (.+)$", version_input, re.MULTILINE).group(1)
+            self.assertEqual(base, default, name)
+        result = subprocess.run([sys.executable, str(root / "scripts/build_version.py"),
+                                 "--channel", "dev", "--now", "2026-12-12T08:00:00Z"],
+                                check=True, capture_output=True, text=True)
+        expected = resolve_version(base, "dev", datetime.fromisoformat("2026-12-12T08:00:00+00:00"))
+        self.assertEqual("".join(f"{key}={value}\n" for key, value in expected.items()), result.stdout)
+
     def test_beijing_display_matches_user_format(self):
         moment = datetime.fromisoformat("2026-11-12T08:00:00+00:00")
         self.assertEqual("0.1.2111216-dev", resolve_version("0.1.2", "dev", moment)["version"])

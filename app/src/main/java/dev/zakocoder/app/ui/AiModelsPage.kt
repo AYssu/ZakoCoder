@@ -2,7 +2,6 @@ package dev.zakocoder.app.ui
 
 import androidx.activity.compose.BackHandler
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,10 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,30 +62,48 @@ internal fun AiModelsPage(ai: AiController, startAdding: Boolean = false, onStar
         if (!state.loading && state.error.isEmpty() && state.catalog.profiles.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp)) { Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) { WorkbenchIcon(Glyph.Ai, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary) } }
             Spacer(Modifier.height(24.dp))
-            Text(stringResource(R.string.ai_models_empty), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.ai_models_empty), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.ai_models_empty_hint), Modifier.padding(top = 10.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             WorkbenchPrimaryButton(onClick = { profile = null; ai.models.clearError(); editing = true }, enabled = !task.active) { Text(stringResource(R.string.ai_models_add_first)) }
-        } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Text(stringResource(R.string.ai_models_list_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(state.catalog.profiles, key = { it.id }) { item ->
                 val selected = item.id == state.catalog.activeId
-                WorkbenchCard(cornerRadius = 12.dp, color = MaterialTheme.colorScheme.surface,
-                    border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.name, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                            if (selected) Text(stringResource(R.string.ai_models_current), color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
-                        }
-                        Text(item.model, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(URI(item.endpoint).host, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(stringResource(protocolLabel(item.protocol)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            WorkbenchTextButton(onClick = { ai.models.activate(item.id) }, enabled = !selected && !task.active && !state.saving) { Text(stringResource(if (selected) R.string.ai_models_in_use else R.string.ai_models_use)) }
-                            Spacer(Modifier.weight(1f))
+                val edit = { profile = item; ai.models.clearError(); editing = true }
+                WorkbenchCard(cornerRadius = 12.dp, color = MaterialTheme.colorScheme.surface, onClick = edit) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val editDescription = stringResource(R.string.ai_models_edit_named, item.name)
-                            WorkbenchTextButton(onClick = { profile = item; ai.models.clearError(); editing = true }, modifier = Modifier.semantics { contentDescription = editDescription }) { Text(stringResource(R.string.ai_models_edit)) }
+                            WorkbenchTextButton(onClick = edit,
+                                modifier = Modifier.semantics { contentDescription = editDescription }) {
+                                Text(stringResource(R.string.ai_models_edit), style = MaterialTheme.typography.bodySmall)
+                            }
                             val deleteDescription = stringResource(R.string.ai_models_delete_named, item.name)
-                            WorkbenchIconButton(onClick = { deleting = item }, enabled = !task.active && !state.saving) { WorkbenchIcon(Glyph.Trash, Modifier.size(18.dp), description = deleteDescription) }
+                            WorkbenchIconButton(onClick = { deleting = item }, enabled = !task.active && !state.saving) {
+                                WorkbenchIcon(Glyph.Trash, Modifier.size(16.dp), description = deleteDescription)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.model, style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(URI(item.endpoint).host + " · " + stringResource(protocolLabel(item.protocol)),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (selected) Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                WorkbenchIcon(Glyph.Check, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(stringResource(R.string.ai_models_in_use), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else WorkbenchTextButton(onClick = { ai.models.activate(item.id) },
+                                enabled = !task.active && !state.saving) {
+                                Text(stringResource(R.string.ai_models_use), style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -102,13 +121,12 @@ internal fun AiModelsPage(ai: AiController, startAdding: Boolean = false, onStar
 @Composable
 private fun ModelNavigation(title: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             WorkbenchIconButton(onClick = back) { WorkbenchIcon(Glyph.Back, description = stringResource(R.string.ai_models_back)) }
-            Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             actions()
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
@@ -133,6 +151,7 @@ internal fun AiModelEditor(ai: AiController, original: AiProfile?, contentPaddin
     var picker by remember { mutableStateOf(false) }
     LaunchedEffect(state.available, picker) { if (picker && state.available.isNotEmpty()) modelChoices = state.available }
     var templates by remember { mutableStateOf(false) }
+    var connectionDetails by remember(original?.id) { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var savingRevision by remember { mutableStateOf<Int?>(null) }
     val options = remember(original?.id) { ModelOptionsDraft(original) }
@@ -193,15 +212,16 @@ internal fun AiModelEditor(ai: AiController, original: AiProfile?, contentPaddin
         }
         if (state.saving) WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
         if (state.error.isNotEmpty()) Text(state.error, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (task.active) Text(stringResource(R.string.ai_models_task_locked), style = MaterialTheme.typography.bodySmall)
             ModelField(name, { name = it; changed() }, R.string.ai_models_name, enabled = editable)
-            ModelSection(stringResource(R.string.ai_models_connection)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ai_protocol_heading), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    WorkbenchTextButton(onClick = { templates = true }, enabled = editable) { Text(stringResource(R.string.ai_provider_choose)) }
+            ModelSection(stringResource(R.string.ai_models_connection), insidePadding = 12.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) { AiProtocolOptions(protocol, editable, ::selectProtocol) }
+                    WorkbenchTextButton(onClick = { templates = true }, enabled = editable) {
+                        Text(stringResource(R.string.ai_provider_choose), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                AiProtocolOptions(protocol, editable, ::selectProtocol)
                 if (!protocolParametersValid) {
                     Text(stringResource(R.string.ai_protocol_parameters_invalid),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -209,9 +229,6 @@ internal fun AiModelEditor(ai: AiController, original: AiProfile?, contentPaddin
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 ModelField(endpoint, ::updateEndpoint, R.string.ai_endpoint, enabled = editable, error = endpoint.isNotEmpty() && normalized == null, keyboard = KeyboardType.Uri)
-                AiServiceOptionsSection(protocol, options.service, editable, normalized ?: endpoint) { options.service = it; changed() }
-                if (normalized != null) AiProtocolRequestAddress(normalized, protocol, model,
-                    AiServicePresets.resolve(options.service, normalized, protocol).streaming)
                 if (original != null && normalized != null && runCatching { !sameModelOrigin(original.endpoint, normalized) }.getOrDefault(false) &&
                     (original.hasKey || original.headerNames.isNotEmpty())) Text(stringResource(R.string.ai_provider_origin_hint),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -228,6 +245,22 @@ internal fun AiModelEditor(ai: AiController, original: AiProfile?, contentPaddin
                     WorkbenchCheckbox(clearKey, { clearKey = it; key = ""; keyOrigin = null; originCleared = false; changed() }, enabled = editable)
                     Text(stringResource(R.string.ai_clear_key), fontSize = 12.sp)
                 }
+                val connectionDisclosure = stringResource(if (connectionDetails) R.string.copy_help_collapse else R.string.copy_help_expand)
+                WorkbenchTextButton(onClick = { connectionDetails = !connectionDetails },
+                    modifier = Modifier.fillMaxWidth().semantics { stateDescription = connectionDisclosure },
+                    contentPadding = PaddingValues(vertical = 8.dp)) {
+                    Text(stringResource(R.string.configuration_connection_details), Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall)
+                    WorkbenchIcon(if (connectionDetails) Glyph.ChevronDown else Glyph.Next,
+                        Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (connectionDetails) {
+                    AiServiceOptionsSection(protocol, options.service, editable, normalized ?: endpoint) {
+                        options.service = it; changed()
+                    }
+                    if (normalized != null) AiProtocolRequestAddress(normalized, protocol, model,
+                        AiServicePresets.resolve(options.service, normalized, protocol).streaming)
+                }
             }
             ModelSection(stringResource(R.string.ai_models_model_section)) {
                 ModelField(model, ::selectModel, R.string.ai_model, enabled = editable, error = model.isNotEmpty() && !modelValid)
@@ -241,13 +274,15 @@ internal fun AiModelEditor(ai: AiController, original: AiProfile?, contentPaddin
             ModelSection(stringResource(R.string.ai_provider_prompt_title)) {
                 AiProviderPromptField(options.systemPrompt, { options.systemPrompt = it; changed() }, editable)
             }
-            ModelSection(stringResource(R.string.ai_models_parameters)) {
-                Text(stringResource(R.string.ai_models_parameters_hint), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ParameterInput(R.string.ai_models_max_tokens, maxEnabled, { maxEnabled = it; changed() }, maxTokens, { maxTokens = it; changed() }, editable, maxTokens.toIntOrNull() in 1..32768, KeyboardType.Number)
-                ParameterInput(R.string.ai_models_temperature, tempEnabled, { tempEnabled = it; changed() }, temperature, { temperature = it; changed() }, editable, temperature.toDoubleOrNull()?.let { it.isFinite() && it in 0.0..2.0 } == true)
-                ParameterInput(R.string.ai_models_top_p, topEnabled, { topEnabled = it; changed() }, topP, { topP = it; changed() }, editable, topP.toDoubleOrNull()?.let { it.isFinite() && it > 0.0 && it <= 1.0 } == true)
-            }
-            ModelOptions(options, original, editable, protocol, ::changed)
+            ModelOptions(options, original, editable, protocol, generationContent = {
+                ModelSection(stringResource(R.string.ai_models_parameters)) {
+                    Text(stringResource(R.string.ai_models_parameters_hint), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ParameterInput(R.string.ai_models_max_tokens, maxEnabled, { maxEnabled = it; changed() }, maxTokens, { maxTokens = it; changed() }, editable, maxTokens.toIntOrNull() in 1..32768, KeyboardType.Number)
+                    ParameterInput(R.string.ai_models_temperature, tempEnabled, { tempEnabled = it; changed() }, temperature, { temperature = it; changed() }, editable, temperature.toDoubleOrNull()?.let { it.isFinite() && it in 0.0..2.0 } == true)
+                    ParameterInput(R.string.ai_models_top_p, topEnabled, { topEnabled = it; changed() }, topP, { topP = it; changed() }, editable, topP.toDoubleOrNull()?.let { it.isFinite() && it > 0.0 && it <= 1.0 } == true)
+                }
+            }, hasError = !parametersValid, changed = ::changed)
             ModelSection(stringResource(R.string.ai_models_test_title)) {
                 Text(stringResource(R.string.ai_models_test_hint), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (state.probeMessage.isNotEmpty() && !picker) Text(state.probeMessage, fontSize = 12.sp, color = if (state.probe == AiProbe.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
@@ -294,11 +329,11 @@ private fun sameModelOrigin(first: String, second: String): Boolean =
     AiConfigStore.origin(first) == AiConfigStore.origin(second)
 
 @Composable
-private fun ModelSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun ModelSection(title: String, insidePadding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         WorkbenchCard(color = MaterialTheme.colorScheme.surface, cornerRadius = 12.dp) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            Column(Modifier.fillMaxWidth().padding(insidePadding), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         }
     }
 }
@@ -315,5 +350,8 @@ private fun ParameterInput(label: Int, enabled: Boolean, toggle: (Boolean) -> Un
         Text(stringResource(label), Modifier.weight(1f), fontSize = 13.sp)
         WorkbenchSwitch(enabled, toggle, enabled = editable, modifier = Modifier.semantics { contentDescription = description })
     }
-    if (enabled) ModelField(value, update, label, editable, !valid, keyboard)
+    if (enabled) WorkbenchTextField(value, update, Modifier.fillMaxWidth(),
+        accessibilityLabel = stringResource(label), enabled = editable, singleLine = true, isError = !valid,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+        textStyle = MaterialTheme.typography.bodyMedium)
 }

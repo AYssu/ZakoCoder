@@ -1437,6 +1437,77 @@ class AiFilesUiDeviceTest {
         }
     }
     @Test(timeout = 150000) fun builtInSkillsSearchToggleDetailsAndRecommendedSelection() = runBlocking {
+        fun <T> skillNodes(block: (List<SemanticsNode>) -> T): T {
+            var result: T? = null
+            instrumentation.runOnMainSync {
+                val nodes = mutableListOf<SemanticsNode>()
+                fun collect(node: SemanticsNode) { nodes += node; node.children.forEach(::collect) }
+                fun walk(view: android.view.View) {
+                    if (!view.isShown) return
+                    if (view is ViewRootForTest) collect(view.semanticsOwner.unmergedRootSemanticsNode)
+                    if (view is android.view.ViewGroup) repeat(view.childCount) { walk(view.getChildAt(it)) }
+                }
+                android.view.inspector.WindowInspector.getGlobalWindowViews().forEach(::walk)
+                result = block(nodes)
+            }
+            @Suppress("UNCHECKED_CAST")
+            return result as T
+        }
+        fun stageLog(message: String) {
+            instrumentation.sendStatus(2, Bundle().apply { putString("stream", "\nSKILL_UI $message\n") })
+        }
+        suspend fun skillAwait(stage: String, condition: () -> Boolean) {
+            stageLog("begin: $stage")
+            try { withTimeout(20000) { while (!condition()) delay(60) } }
+            catch (error: TimeoutCancellationException) {
+                withContext(NonCancellable) {
+                    screenshot("skill-stage-failure")
+                    val diagnostics = skillNodes { nodes -> nodes.mapNotNull { node ->
+                        val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" | ").orEmpty()
+                        val editable = node.config.getOrNull(SemanticsProperties.EditableText)?.text
+                        val texts = node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" | ") { it.text }.orEmpty()
+                        if (editable != null || description.startsWith("切换 ") || description.startsWith("查看 ") ||
+                            texts.contains("megacave") || texts.contains("frontend-design")) {
+                            "description=$description text=$texts editable=$editable enabled=${!node.config.contains(SemanticsProperties.Disabled)} bounds=${node.boundsInWindow}"
+                        } else null
+                    }.joinToString("\n") }
+                    stageLog("failed: $stage\n$diagnostics")
+                    withContext(Dispatchers.IO) {
+                        File(context.cacheDir, "ui-review/ui-refresh/skill-stage-failure.txt").apply {
+                            parentFile!!.mkdirs(); writeText("$stage\n$diagnostics")
+                        }
+                    }
+                }
+                throw AssertionError("Skill stage: $stage", error)
+            }
+            stageLog("passed: $stage")
+        }
+        suspend fun searchSkills(value: String) {
+            skillAwait("Exactly one visible search editor is available before setting $value") {
+                skillNodes { nodes -> nodes.count { it.config.getOrNull(SemanticsActions.SetText) != null &&
+                    it.boundsInWindow.width > 0 && it.boundsInWindow.height > 0 } == 1 }
+            }
+            skillNodes { nodes ->
+                val editor = nodes.single { it.config.getOrNull(SemanticsActions.SetText) != null &&
+                    it.boundsInWindow.width > 0 && it.boundsInWindow.height > 0 }
+                assertTrue("Native search accepts $value", editor.config[SemanticsActions.SetText].action
+                    ?.invoke(androidx.compose.ui.text.AnnotatedString(value)) == true)
+            }
+            skillAwait("Native search text equals $value") {
+                skillNodes { nodes -> nodes.any { it.config.getOrNull(SemanticsActions.SetText) != null &&
+                    it.config.getOrNull(SemanticsProperties.EditableText)?.text == value } }
+            }
+        }
+        fun skillVisible(label: String): Boolean {
+            instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo
+            fun walk(node: AccessibilityNodeInfo): Boolean {
+                if (node.isVisibleToUser && (node.text?.toString()?.lines()?.contains(label) == true ||
+                    node.contentDescription?.toString()?.lines()?.contains(label) == true)) return true
+                return (0 until node.childCount).any { node.getChild(it)?.let(::walk) == true }
+            }
+            return instrumentation.uiAutomation.windows.mapNotNull { it.root }
+                .filter { it.packageName?.toString() == context.packageName }.any(::walk)
+        }
         suspend fun skillClick(label: String) {
             fun actionable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
                 if (node.isVisibleToUser && node.isEnabled && node.isClickable) return node
@@ -1455,7 +1526,7 @@ class AiFilesUiDeviceTest {
                 return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::locate) }
             }
             var target: AccessibilityNodeInfo? = null
-            await { target = instrumentation.uiAutomation.windows.mapNotNull { it.root }
+            skillAwait("Clickable action: $label") { target = instrumentation.uiAutomation.windows.mapNotNull { it.root }
                 .filter { it.packageName?.toString() == context.packageName }.firstNotNullOfOrNull(::locate); target != null }
             assertTrue(label, requireNotNull(target).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             delay(200)
@@ -1472,9 +1543,9 @@ class AiFilesUiDeviceTest {
             try {
                 main { injected = Workbench(isolated, fixture.transport, fixture.config, aiHistory = fixture.history) }
                 val w = requireNotNull(injected)
-                await { !w.state.value.loading && !w.ai.models.state.value.loading }
+                skillAwait("Isolated workbench and model catalog loaded") { !w.state.value.loading && !w.ai.models.state.value.loading }
                 main { w.ai.refreshGlobalSkills() }
-                await { !w.ai.globalSkills.value.skillsLoading && w.ai.globalSkills.value.skillsInitialized }
+                skillAwait("Global Skill catalog initialized") { !w.ai.globalSkills.value.skillsLoading && w.ai.globalSkills.value.skillsInitialized }
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { activity -> activity.setContent {
                         dev.zakocoder.app.ui.WorkbenchMiuixTheme(false) {
@@ -1484,21 +1555,39 @@ class AiFilesUiDeviceTest {
                             }
                         }
                     } }
-                    await { visibleText("编码与质量") }
+                    val codingLabel = context.getString(R.string.ai_skills_category_count,
+                        context.getString(R.string.ai_skills_coding),
+                        w.ai.globalSkills.value.skills.count { it.category == AiSkillCategory.Coding })
+                    skillAwait("Skill list shows its coding category and count") { skillVisible(codingLabel) }
                     assertTrue(w.state.value.projects.isEmpty())
                     assertEquals(AiBuiltinSkills.defaults.sorted(), w.ai.globalSkills.value.enabledSkills.sorted())
-                    field("frontend-design", context.getString(R.string.ai_skills_search))
+                    searchSkills("frontend-design")
                     skillClick("切换 frontend-design")
-                    await { "builtin:frontend-design" in w.ai.globalSkills.value.enabledSkills && !w.ai.globalSkills.value.active }
+                    skillAwait("Frontend design enabled and selection saved") { "builtin:frontend-design" in w.ai.globalSkills.value.enabledSkills && !w.ai.globalSkills.value.active }
                     skillClick("查看 frontend-design")
-                    await { visibleText(context.getString(R.string.ai_skill_builtin_source)) }
+                    skillAwait("Builtin Skill detail source is visible") { skillVisible(context.getString(R.string.ai_skill_builtin_source)) }
                     screenshot("ai-builtin-global-details")
                     skillClick(context.getString(R.string.close))
-                    field("megacave", context.getString(R.string.ai_skills_search)); skillClick("切换 megacave")
-                    await { "builtin:megacave" in w.ai.globalSkills.value.enabledSkills && "builtin:caveman" !in w.ai.globalSkills.value.enabledSkills }
+                    skillAwait("Skill detail closes back to the library") {
+                        !skillVisible(context.getString(R.string.ai_skill_builtin_source)) &&
+                            skillVisible(context.getString(R.string.ai_skills_search))
+                    }
+                    searchSkills("megacave")
+                    skillAwait("Megacave filtered row is visible before selection") {
+                        skillVisible(context.getString(R.string.ai_skill_toggle, "megacave"))
+                    }
+                    screenshot("ai-builtin-global-megacave-search")
+                    skillClick("切换 megacave")
+                    skillAwait("Megacave enabled and conflicting expression style removed") { "builtin:megacave" in w.ai.globalSkills.value.enabledSkills && "builtin:caveman" !in w.ai.globalSkills.value.enabledSkills }
+                    skillClick(context.getString(R.string.ai_skills_settings))
+                    skillAwait("Skill settings shows the native on-demand preference") { skillVisible(context.getString(R.string.ai_skill_on_demand)) }
                     skillClick(context.getString(R.string.ai_skills_recommended))
-                    await { !w.ai.globalSkills.value.active && w.ai.globalSkills.value.enabledSkills == AiBuiltinSkills.defaults }
-                    field("", context.getString(R.string.ai_skills_search))
+                    skillAwait("Recommended Skill selection persisted") { !w.ai.globalSkills.value.active && w.ai.globalSkills.value.enabledSkills == AiBuiltinSkills.defaults }
+                    skillAwait("Skill settings finishes dismissal after recommendation") {
+                        !skillVisible(context.getString(R.string.ai_skill_on_demand)) &&
+                            skillVisible(context.getString(R.string.ai_skills_search))
+                    }
+                    searchSkills("")
                     withContext(Dispatchers.IO) {
                         assertEquals(AiBuiltinSkills.defaults, AiGlobalSkills(isolated).load().enabled)
                     }

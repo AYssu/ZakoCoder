@@ -162,6 +162,7 @@ internal fun AiSkillsPanel(state: AiState, controller: AiController, modifier: M
     var deleteFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var confirmingReset by remember { mutableStateOf(false) }
+    var skillSettings by rememberSaveable { mutableStateOf(false) }
     val canRetry = !state.active && !state.permissionsLoading && !state.skillsLoading
     val editable = canRetry && !state.historyError && !state.skillError
     val refreshLabel = stringResource(R.string.ai_skills_refresh)
@@ -171,96 +172,109 @@ internal fun AiSkillsPanel(state: AiState, controller: AiController, modifier: M
         state.skills.filter { normalizedQuery.isBlank() || it.name.contains(normalizedQuery, true) ||
             it.description.contains(normalizedQuery, true) || categoryLabels.getValue(it.category).contains(normalizedQuery, true) }
     }
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ai_skills_selected, state.enabledSkills.size, AiSkills.MAX_ENABLED), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    WorkbenchTextButton(onClick = { controller.refreshGlobalSkills() }, enabled = canRetry,
-                        modifier = Modifier.semantics { contentDescription = refreshLabel }) {
-                        Text(stringResource(R.string.refresh))
-                    }
-                    WorkbenchTextButton(onClick = { controller.recommendedGlobalSkills() }, enabled = editable) { Text(stringResource(R.string.ai_skills_recommended)) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val searchLabel = stringResource(R.string.ai_skills_search)
+        WorkbenchTextField(value = query, onValueChange = { query = it.take(200) }, label = searchLabel, singleLine = true,
+            leadingIcon = { WorkbenchIcon(Glyph.Search, description = null) },
+            trailingIcon = if (query.isNotEmpty()) ({
+                WorkbenchIconButton(onClick = { query = "" }) {
+                    WorkbenchIcon(Glyph.Close, description = stringResource(R.string.ai_skills_clear_search))
                 }
-                Text(stringResource(R.string.ai_skills_detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val onDemandLabel = stringResource(R.string.ai_skill_on_demand)
-                SwitchPreference(checked = state.skillOnDemand,
-                    onCheckedChange = { controller.setGlobalSkillOnDemand(it) }, enabled = editable,
-                    title = onDemandLabel, summary = stringResource(R.string.ai_skill_on_demand_hint),
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp))
-                AiCustomSkillActions(state, controller)
-                val searchLabel = stringResource(R.string.ai_skills_search)
-                WorkbenchTextField(value = query, onValueChange = { query = it.take(200) }, label = searchLabel, singleLine = true,
-                    leadingIcon = { WorkbenchIcon(Glyph.Search, description = null) },
-                    trailingIcon = if (query.isNotEmpty()) ({
-                        WorkbenchIconButton(onClick = { query = "" }) {
-                            WorkbenchIcon(Glyph.Close, description = stringResource(R.string.ai_skills_clear_search))
+            }) else null,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = searchLabel })
+        AiCustomSkillActions(state, controller) {
+            Text(stringResource(R.string.ai_skills_selected, state.enabledSkills.size, AiSkills.MAX_ENABLED),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f))
+            WorkbenchTextButton(onClick = { controller.refreshGlobalSkills() }, enabled = canRetry,
+                modifier = Modifier.semantics { contentDescription = refreshLabel }) {
+                Text(stringResource(R.string.refresh))
+            }
+            WorkbenchIconButton(onClick = { skillSettings = true }) {
+                WorkbenchIcon(Glyph.Settings, Modifier.size(20.dp), description = stringResource(R.string.ai_skills_settings))
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.skillsLoading) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.ai_skills_loading_local), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    if (state.skillError) {
+                        Text(stringResource(R.string.ai_skills_global_error), color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                        WorkbenchTextButton(onClick = { confirmingReset = true }, enabled = canRetry) {
+                            Text(stringResource(R.string.ai_skills_reset_configuration))
                         }
-                    }) else null,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = searchLabel })
-                if (state.skillsLoading) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.ai_skills_loading_local), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                if (state.skillError) {
-                    Text(stringResource(R.string.ai_skills_global_error), color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall)
-                    WorkbenchTextButton(onClick = { confirmingReset = true }, enabled = canRetry) {
-                        Text(stringResource(R.string.ai_skills_reset_configuration))
+                    }
+                    if (!state.skillsLoading && filtered.isEmpty()) Text(stringResource(R.string.ai_skills_empty))
+                    state.enabledSkills.filter { path -> state.skills.none { it.path == path && it.valid } }.forEach { path ->
+                        Text(stringResource(R.string.ai_skill_missing, path), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        WorkbenchTextButton(onClick = { controller.enableGlobalSkill(path, false) }, enabled = editable) { Text(stringResource(R.string.remove)) }
                     }
                 }
-                if (!state.skillsLoading && filtered.isEmpty()) Text(stringResource(R.string.ai_skills_empty))
-                state.enabledSkills.filter { path -> state.skills.none { it.path == path && it.valid } }.forEach { path ->
-                    Text(stringResource(R.string.ai_skill_missing, path), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                    WorkbenchTextButton(onClick = { controller.enableGlobalSkill(path, false) }, enabled = editable) { Text(stringResource(R.string.remove)) }
+            }
+            AiSkillCategory.entries.forEach { category ->
+                val skills = filtered.filter { it.category == category }
+                if (skills.isNotEmpty()) {
+                    item(key = category.name) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.ai_skills_category_count, categoryLabels.getValue(category), skills.size),
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            if (category == AiSkillCategory.Project) Text(stringResource(R.string.ai_skills_global_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    items(skills, key = { it.path }) { skill ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                            val maySelect = skill.path in state.enabledSkills || state.enabledSkills.size < AiSkills.MAX_ENABLED ||
+                                (skill.path in AiBuiltinSkills.expressionStyles && state.enabledSkills.any { it in AiBuiltinSkills.expressionStyles })
+                            val toggleLabel = stringResource(R.string.ai_skill_toggle, skill.name)
+                            CheckboxPreference(title = skill.name,
+                                checked = skill.path in state.enabledSkills,
+                                onCheckedChange = { controller.enableGlobalSkill(skill.path, it) },
+                                enabled = skill.valid && editable && maySelect,
+                                summary = if (skill.valid) skill.description else stringResource(R.string.ai_skill_invalid),
+                                summaryColor = BasicComponentDefaults.summaryColor(color = if (skill.valid)
+                                    MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = toggleLabel },
+                                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                bottomAction = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (skill.recommended) Text(stringResource(R.string.ai_skill_recommended),
+                                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        if (!skill.builtIn) Text(skill.path, fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                })
+                            WorkbenchIconButton(onClick = { viewing = skill }, enabled = skill.valid) {
+                                WorkbenchIcon(Glyph.Info, Modifier.size(18.dp), description = stringResource(R.string.ai_skill_view, skill.name))
+                            }
+                            if (!skill.builtIn) WorkbenchIconButton(onClick = { deleting = skill; deleteFailed = false }, enabled = editable && !deleteBusy) {
+                                WorkbenchIcon(Glyph.Trash, Modifier.size(18.dp), description = stringResource(R.string.ai_skill_delete_named, skill.name),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(start = 48.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                 }
             }
         }
-        AiSkillCategory.entries.forEach { category ->
-            val skills = filtered.filter { it.category == category }
-            if (skills.isNotEmpty()) {
-                item(key = category.name) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.ai_skills_category_count, categoryLabels.getValue(category), skills.size),
-                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    if (category == AiSkillCategory.Project) Text(stringResource(R.string.ai_skills_global_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                items(skills, key = { it.path }) { skill ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
-                        val maySelect = skill.path in state.enabledSkills || state.enabledSkills.size < AiSkills.MAX_ENABLED ||
-                            (skill.path in AiBuiltinSkills.expressionStyles && state.enabledSkills.any { it in AiBuiltinSkills.expressionStyles })
-                        val toggleLabel = stringResource(R.string.ai_skill_toggle, skill.name)
-                        CheckboxPreference(title = skill.name,
-                            checked = skill.path in state.enabledSkills,
-                            onCheckedChange = { controller.enableGlobalSkill(skill.path, it) },
-                            enabled = skill.valid && editable && maySelect,
-                            summary = if (skill.valid) skill.description else stringResource(R.string.ai_skill_invalid),
-                            summaryColor = BasicComponentDefaults.summaryColor(color = if (skill.valid)
-                                MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = toggleLabel },
-                            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            bottomAction = {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (skill.recommended) Text(stringResource(R.string.ai_skill_recommended),
-                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    if (!skill.builtIn) Text(skill.path, fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            })
-                        WorkbenchIconButton(onClick = { viewing = skill }, enabled = skill.valid) {
-                            WorkbenchIcon(Glyph.Info, Modifier.size(18.dp), description = stringResource(R.string.ai_skill_view, skill.name))
-                        }
-                        if (!skill.builtIn) WorkbenchIconButton(onClick = { deleting = skill; deleteFailed = false }, enabled = editable && !deleteBusy) {
-                            WorkbenchIcon(Glyph.Trash, Modifier.size(18.dp), description = stringResource(R.string.ai_skill_delete_named, skill.name),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    HorizontalDivider(Modifier.padding(start = 48.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
+    }
+    if (skillSettings) WorkbenchSheet(stringResource(R.string.ai_skills_settings), { skillSettings = false }) {
+        Text(stringResource(R.string.ai_skills_detail), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SwitchPreference(checked = state.skillOnDemand,
+            onCheckedChange = { controller.setGlobalSkillOnDemand(it) }, enabled = editable,
+            title = stringResource(R.string.ai_skill_on_demand), summary = stringResource(R.string.ai_skill_on_demand_hint),
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp))
+        val finish = LocalWorkbenchSheetAction.current
+        WorkbenchSecondaryButton(onClick = { finish { controller.recommendedGlobalSkills() } }, enabled = editable,
+            modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.ai_skills_recommended))
         }
     }
     if (confirmingReset) WorkbenchAlertDialog(onDismissRequest = { confirmingReset = false },

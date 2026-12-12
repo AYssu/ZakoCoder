@@ -27,18 +27,18 @@ class CapabilityPackagesDeviceTest {
             main { first = CapabilityPackages(context) }; await { first.state.value.loaded }
             assertTrue(first.snapshot("project-a").isEmpty()); assertTrue(first.snapshot("project-b").isEmpty())
             main { first.setEnabled("project-a", CapabilityPackage.Screen, true) }; await { !first.state.value.busy }
-            main { first.setEnabled("project-b", CapabilityPackage.Ssh, true) }; await { !first.state.value.busy }
+            main { first.setDeviceShellEnabled(true) }; await { !first.state.value.busy }
             val oldScreen = first.snapshot("project-a")[CapabilityPackage.Screen]
-            val oldSsh = first.snapshot("project-b")[CapabilityPackage.Ssh]
+            val oldShell = first.snapshot("project-b")[CapabilityPackage.DeviceShell]
             lateinit var recreated: CapabilityPackages
             main { recreated = CapabilityPackages(context) }; await { recreated.state.value.loaded }
             assertNull(recreated.state.value.error)
-            assertEquals(setOf(CapabilityPackage.Screen), recreated.snapshot("project-a").keys)
-            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.Ssh), recreated.snapshot("project-b").keys)
-            assertEquals(setOf(CapabilityPackage.Screen), recreated.snapshot("project-c").keys)
+            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.DeviceShell), recreated.snapshot("project-a").keys)
+            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.DeviceShell), recreated.snapshot("project-b").keys)
+            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.DeviceShell), recreated.snapshot("project-c").keys)
             assertTrue(recreated.enabled(null, CapabilityPackage.Screen))
             assertNotEquals(oldScreen, recreated.snapshot("project-a")[CapabilityPackage.Screen])
-            assertNotEquals(oldSsh, recreated.snapshot("project-b")[CapabilityPackage.Ssh])
+            assertNotEquals(oldShell, recreated.snapshot("project-b")[CapabilityPackage.DeviceShell])
         }
     }
 
@@ -86,7 +86,7 @@ class CapabilityPackagesDeviceTest {
             assertNull(packages.state.value.error)
             assertTrue("Legacy project screen switches must not become global consent", packages.snapshot("project-a").isEmpty())
             assertFalse(packages.enabled(null, CapabilityPackage.Screen))
-            assertEquals(setOf(CapabilityPackage.Ssh), packages.snapshot("project-b").keys)
+            assertTrue("Retired SSH switches are ignored", packages.snapshot("project-b").isEmpty())
         }
     }
 
@@ -116,7 +116,6 @@ class CapabilityPackagesDeviceTest {
             main { packages.setBrowserEnabled(true) }; await { !packages.state.value.busy }
             assertNotEquals(lease, packages.snapshot("one")[CapabilityPackage.Browser])
             assertFalse(packages.enabled(null, CapabilityPackage.Screen))
-            assertFalse(packages.enabled(null, CapabilityPackage.Ssh))
         }
     }
 
@@ -131,7 +130,7 @@ class CapabilityPackagesDeviceTest {
             assertNull(packages.state.value.error)
             assertTrue(packages.enabled(null, CapabilityPackage.Screen))
             assertTrue(packages.enabled(null, CapabilityPackage.Browser))
-            assertTrue(packages.enabled("project-a", CapabilityPackage.Ssh))
+            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.Browser), packages.snapshot("project-a").keys)
             assertFalse(packages.state.value.deviceShellEnabled)
             assertFalse(packages.enabled(null, CapabilityPackage.DeviceShell))
             assertFalse(packages.enabled("project-a", CapabilityPackage.DeviceShell))
@@ -139,6 +138,28 @@ class CapabilityPackagesDeviceTest {
             assertFalse(packages.snapshot("unconfigured-project").containsKey(CapabilityPackage.DeviceShell))
             assertEquals("Reading an older store must not rewrite its consent", previous,
                 withContext(Dispatchers.IO) { file.readText() })
+        }
+    }
+
+    @Test(timeout = 60000) fun retiredSshSelectionsPreserveAllGlobalGrantsAndDisappearOnNextSave() = runBlocking {
+        isolated { context, root ->
+            val file = File(root, "capability-packages.json")
+            val previous = """{"version":2,"screen_enabled":true,"browser_enabled":true,"device_shell_enabled":true,"projects":{"old":["ssh","screen"]}}"""
+            withContext(Dispatchers.IO) { file.writeText(previous) }
+            lateinit var packages: CapabilityPackages
+            main { packages = CapabilityPackages(context) }; await { packages.state.value.loaded }
+            assertNull(packages.state.value.error)
+            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.Browser, CapabilityPackage.DeviceShell),
+                packages.snapshot("any-project").keys)
+            assertTrue(packages.state.value.enabled.isEmpty())
+            assertEquals(previous, withContext(Dispatchers.IO) { file.readText() })
+            main { packages.setBrowserEnabled(false) }; await { !packages.state.value.busy }
+            val saved = withContext(Dispatchers.IO) { org.json.JSONObject(file.readText()) }
+            assertEquals(0, saved.getJSONObject("projects").length())
+            assertTrue(saved.getBoolean("screen_enabled")); assertTrue(saved.getBoolean("device_shell_enabled"))
+            lateinit var reloaded: CapabilityPackages
+            main { reloaded = CapabilityPackages(context) }; await { reloaded.state.value.loaded }
+            assertEquals(setOf(CapabilityPackage.Screen, CapabilityPackage.DeviceShell), reloaded.snapshot("other-project").keys)
         }
     }
 

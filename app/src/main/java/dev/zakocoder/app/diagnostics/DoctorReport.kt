@@ -4,7 +4,6 @@ import dev.zakocoder.app.WorkbenchState
 import dev.zakocoder.app.ai.*
 import dev.zakocoder.app.mcp.McpConnectionStatus
 import dev.zakocoder.app.mcp.McpState
-import dev.zakocoder.app.ssh.SshState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -53,7 +52,7 @@ internal object DoctorReport {
             JSONObject().put("ms", it.ms).put("events", it.events).put("chars", it.chars).put("bytes", it.bytes)
         }))
 
-    fun components(workbench: WorkbenchState, mcp: McpState, ssh: SshState): JSONObject = JSONObject()
+    fun components(workbench: WorkbenchState, mcp: McpState): JSONObject = JSONObject()
         .put("workspaceLoading", workbench.loading).put("workspaceCount", workbench.projects.size)
         .put("environmentInstalled", workbench.installed).put("environmentBusy", workbench.busy)
         .put("backgroundServiceRunning", workbench.backgroundServiceRunning)
@@ -66,8 +65,7 @@ internal object DoctorReport {
             .put("loading", mcp.loading).put("busy", mcp.busy).put("hasError", mcp.error.isNotEmpty())
             .put("ready", mcp.connections.values.count { it.status == McpConnectionStatus.Ready })
             .put("failed", mcp.connections.values.count { it.status == McpConnectionStatus.Failed }))
-        .put("ssh", JSONObject().put("profiles", ssh.profiles.size).put("busy", ssh.busy)
-            .put("awaitingTrust", ssh.pendingHostKey != null).put("hasError", !ssh.error.isNullOrEmpty()))
+
 
     /** Correlate local records without exposing project names, paths or opaque external identities. */
     private fun identity(value: String?): String? = value?.takeIf { it.length in 1..128 }?.let {

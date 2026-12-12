@@ -17,12 +17,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.zakocoder.app.R
 
-/** Screen preferences are global; SSH configuration belongs to a workspace. Neither grants system access. */
+/** Capability preferences are global; their switches do not grant system access. */
 internal data class CapabilityPackagesUiModel(
-    val projectName: String = "",
-    val hasProject: Boolean = false,
     val screenEnabled: Boolean = false,
-    val sshEnabled: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
     val browserEnabled: Boolean = false,
@@ -32,8 +29,8 @@ internal data class CapabilityPackagesUiModel(
 
 @Composable
 internal fun CapabilityPackagesSheet(model: CapabilityPackagesUiModel,
-                                    onScreenEnabled: (Boolean) -> Unit, onSshEnabled: (Boolean) -> Unit,
-                                    onScreenDetails: () -> Unit, onSshDetails: () -> Unit, onDismiss: () -> Unit, fullPage: Boolean = false,
+                                    onScreenEnabled: (Boolean) -> Unit,
+                                    onScreenDetails: () -> Unit, onDismiss: () -> Unit, fullPage: Boolean = false,
                                     onBrowserEnabled: (Boolean) -> Unit = {}, onBrowserDetails: () -> Unit = {},
                                     contentPadding: PaddingValues = PaddingValues(0.dp),
                                     onDeviceShellEnabled: (Boolean) -> Unit = {}, onPermissions: () -> Unit = {}) {
@@ -47,21 +44,21 @@ internal fun CapabilityPackagesSheet(model: CapabilityPackagesUiModel,
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.capability_packages_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                CapabilityPackagesPanel(model, onScreenEnabled, onSshEnabled, onScreenDetails, onSshDetails, onBrowserEnabled, onBrowserDetails, onDeviceShellEnabled, onPermissions)
+                CapabilityPackagesPanel(model, onScreenEnabled, onScreenDetails, onBrowserEnabled, onBrowserDetails, onDeviceShellEnabled, onPermissions)
             }
         }
         return
     }
     WorkbenchSheet(stringResource(R.string.capability_packages_title), onDismiss,
         subtitle = stringResource(R.string.capability_packages_subtitle)) {
-        CapabilityPackagesPanel(model, onScreenEnabled, onSshEnabled, onScreenDetails, onSshDetails, onBrowserEnabled, onBrowserDetails, onDeviceShellEnabled, onPermissions)
+        CapabilityPackagesPanel(model, onScreenEnabled, onScreenDetails, onBrowserEnabled, onBrowserDetails, onDeviceShellEnabled, onPermissions)
     }
 }
 
 @Composable
 internal fun CapabilityPackagesPanel(model: CapabilityPackagesUiModel,
-                                    onScreenEnabled: (Boolean) -> Unit, onSshEnabled: (Boolean) -> Unit,
-                                    onScreenDetails: () -> Unit, onSshDetails: () -> Unit,
+                                    onScreenEnabled: (Boolean) -> Unit,
+                                    onScreenDetails: () -> Unit,
                                     onBrowserEnabled: (Boolean) -> Unit = {}, onBrowserDetails: () -> Unit = {},
                                     onDeviceShellEnabled: (Boolean) -> Unit = {}, onPermissions: () -> Unit = {}) {
     CapabilitySectionTitle(stringResource(R.string.capability_category_device))
@@ -90,12 +87,6 @@ internal fun CapabilityPackagesPanel(model: CapabilityPackagesUiModel,
         configureLabel = stringResource(R.string.browser_capability_open), glyph = Glyph.Globe,
         scopeLabel = stringResource(R.string.capability_screen_global), enabled = model.browserEnabled,
         busy = model.busy, onEnabled = onBrowserEnabled, onDetails = onBrowserDetails)
-    CapabilitySectionTitle(stringResource(R.string.capability_category_remote))
-    CapabilityPackageCard(title = stringResource(R.string.capability_ssh_title),
-        description = stringResource(R.string.capability_ssh_description),
-        hint = stringResource(R.string.capability_ssh_hint), configureLabel = stringResource(R.string.capability_ssh_configure), glyph = Glyph.Terminal,
-        scopeLabel = if (model.hasProject) stringResource(R.string.capability_packages_project, model.projectName) else stringResource(R.string.capability_ssh_workspace_required),
-        enabled = model.sshEnabled, busy = model.busy || !model.hasProject, onEnabled = onSshEnabled, onDetails = onSshDetails)
     CapabilityNotice(stringResource(R.string.capability_packages_loading_hint))
     model.error?.let { CapabilityNotice(it, error = true) }
 }

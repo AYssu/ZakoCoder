@@ -1,11 +1,10 @@
 package dev.zakocoder.app.ui
 
-import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -96,12 +95,18 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
                 val connection = state.connections[server.id]
                 McpDesignCard {
                     val switchDescription = stringResource(R.string.mcp_switch, server.name)
-                    SwitchPreference(title = server.name, summary = shortTransportLabel(server.transport),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = switchDescription },
-                        checked = server.enabled, onCheckedChange = { enabled ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(server.name, style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(transportLabel(server.transport), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        WorkbenchSwitch(checked = server.enabled, onCheckedChange = { enabled ->
                             if (enabled) confirmation = server to false else controller.setEnabled(server.id, false)
-                        }, enabled = canEdit,
-                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp))
+                        }, enabled = canEdit, modifier = Modifier.semantics { contentDescription = switchDescription })
+                    }
                     Text(remoteTarget(server.url),
                         fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -115,12 +120,21 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
                         connection?.status == McpConnectionStatus.Ready -> R.string.mcp_preflight_ready
                         else -> R.string.mcp_enabled
                     }
-                    Text(stringResource(status), style = MaterialTheme.typography.bodySmall,
-                        color = if (failedServer == server.id || connection?.status == McpConnectionStatus.Failed) MaterialTheme.colorScheme.error else if (server.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    val statusColor = when {
+                        failedServer == server.id || connection?.status == McpConnectionStatus.Failed -> MaterialTheme.colorScheme.error
+                        server.enabled -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (server.enabled && (connecting == server.id || connection?.status == McpConnectionStatus.Checking)) {
+                            WorkbenchCircularProgressIndicator(size = 12.dp, strokeWidth = 1.5.dp, color = statusColor)
+                        } else Box(Modifier.size(6.dp).background(statusColor, CircleShape))
+                        Text(stringResource(status), style = MaterialTheme.typography.bodySmall, color = statusColor)
+                    }
                     if (connection?.status == McpConnectionStatus.Failed && connection.detail.isNotBlank()) {
                         Text(connection.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         WorkbenchTextButton(onClick = { confirmation = server to true }, enabled = canEdit && server.enabled,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
@@ -246,14 +260,17 @@ internal fun McpServerEditor(controller: McpController, initial: McpServer?, edi
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 WorkbenchTextField(name, { if (it.length <= 100) { name = it; invalid = false } }, label = stringResource(R.string.mcp_name), enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
                 val transports = McpTransport.entries
-                WindowSpinnerPreference(
-                    title = stringResource(R.string.mcp_design_protocol),
-                    items = transports.map { DropdownItem(text = shortTransportLabel(it), summary = transportLabel(it)) },
-                    selectedIndex = transports.indexOf(transport),
-                    onSelectedIndexChange = { transport = transports[it]; invalid = false },
-                    enabled = enabled, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                )
+                WorkbenchCard(cornerRadius = 12.dp, color = MaterialTheme.colorScheme.surface) {
+                    WindowDropdownPreference(
+                        title = stringResource(R.string.mcp_design_protocol),
+                        summary = stringResource(if (transport == McpTransport.StreamableHttp) R.string.mcp_ui_http_hint else R.string.mcp_ui_sse_hint),
+                        items = transports.map { transportLabel(it) },
+                        selectedIndex = transports.indexOf(transport),
+                        onSelectedIndexChange = { transport = transports[it]; invalid = false },
+                        enabled = enabled, insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    )
+                }
                 run {
                     WorkbenchTextField(url, { value ->
                         if (value.length <= 2048) {
@@ -372,12 +389,6 @@ private fun remoteTarget(value: String): String = runCatching {
 @Composable
 private fun McpDesignCard(content: @Composable ColumnScope.() -> Unit) {
     WorkbenchCard(color = MaterialTheme.colorScheme.surface, cornerRadius = 12.dp) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
-
-@Composable
-private fun shortTransportLabel(transport: McpTransport): String = stringResource(when (transport) {
-    McpTransport.StreamableHttp -> R.string.mcp_design_http
-    McpTransport.Sse -> R.string.mcp_design_sse
-})

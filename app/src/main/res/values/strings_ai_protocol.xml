@@ -1,5 +1,4 @@
 <resources>
-    <string name="ai_protocol_heading">请求协议</string>
     <string name="ai_protocol_choose">选择请求协议</string>
     <string name="ai_protocol_chat">Chat Completions</string>
     <string name="ai_protocol_responses">Responses</string>

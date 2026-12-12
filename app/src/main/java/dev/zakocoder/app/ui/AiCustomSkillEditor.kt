@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -19,10 +20,13 @@ import dev.zakocoder.app.ai.AiSkills
 import dev.zakocoder.app.ai.AiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.DropdownItem
 
 /** Device-wide forms; opening/importing never enables a skill or contacts a model. */
 @Composable
-internal fun AiCustomSkillActions(state: AiState, controller: AiController) {
+internal fun AiCustomSkillActions(state: AiState, controller: AiController,
+    leadingContent: @Composable RowScope.() -> Unit = {}) {
+    var actionsExpanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val owner = "global"
     val current by rememberUpdatedState(state)
@@ -75,14 +79,28 @@ internal fun AiCustomSkillActions(state: AiState, controller: AiController) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        WorkbenchPrimaryButton(onClick = { imported = false; importedZip = false; archive = null; opened = true; error = 0; saved = false }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.ai_skill_add_custom))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            leadingContent()
+            Box {
+                WorkbenchIconButton(onClick = { actionsExpanded = true }, enabled = editable) {
+                    WorkbenchIcon(Glyph.Add, Modifier.size(20.dp), description = stringResource(R.string.ai_skills_add_menu))
+                }
+                WorkbenchActionMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false },
+                    items = listOf(
+                        DropdownItem(text = stringResource(R.string.ai_skill_add_custom), icon = { WorkbenchIcon(Glyph.Add, it) },
+                            enabled = editable, onClick = {
+                                imported = false; importedZip = false; archive = null; opened = true; error = 0; saved = false
+                            }),
+                        DropdownItem(text = stringResource(R.string.ai_skill_import_custom), icon = { WorkbenchIcon(Glyph.Import, it) },
+                            enabled = editable, onClick = {
+                                importOwner = owner
+                                launcher.launch(arrayOf("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream", "application/zip", "application/x-zip-compressed"))
+                            }),
+                        DropdownItem(text = stringResource(R.string.online_skills_entry), icon = { WorkbenchIcon(Glyph.Globe, it) },
+                            enabled = editable, onClick = { onlineImport = true }),
+                    ))
+            }
         }
-        WorkbenchTextButton(onClick = {
-            importOwner = owner
-            launcher.launch(arrayOf("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream", "application/zip", "application/x-zip-compressed"))
-        }, enabled = editable) { Text(stringResource(R.string.ai_skill_import_custom)) }
-        WorkbenchTextButton(onClick = { onlineImport = true }, enabled = editable) { Text(stringResource(R.string.online_skills_entry)) }
         if (busy && !opened) WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
         if (error != 0 && !opened) Text(stringResource(error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (saved) Text(stringResource(R.string.ai_skill_custom_saved), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)

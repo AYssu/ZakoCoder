@@ -7,7 +7,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.ai.*
 import dev.zakocoder.app.diagnostics.*
 import dev.zakocoder.app.mcp.McpState
-import dev.zakocoder.app.ssh.SshState
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.json.JSONArray
@@ -45,7 +44,7 @@ class DoctorDiagnosticsDeviceTest {
             val state = AiState(active = true, phase = AiPhase.Receiving, taskPrompt = secret,
                 requests = listOf(AiRequestLog(status = 200, events = 17, textChars = 150, response = secret)))
             CrashReports(File(f.context.noBackupFilesDir, "crash-reports")).record(IllegalStateException(secret), false)
-            val doctor = DoctorController(f.context) { DoctorInput(state, WorkbenchState(), McpState(), SshState()) }
+            val doctor = DoctorController(f.context) { DoctorInput(state, WorkbenchState(), McpState()) }
             val token = doctor.prepare()
             assertTrue(doctor.state.value.ready)
             assertFalse(doctor.state.value.busy)

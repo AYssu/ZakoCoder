@@ -13,10 +13,10 @@ import org.junit.Test
 /** Contract checks use Android's real JSON implementation; no model, files or device settings. */
 class AiToolRegistryDeviceTest {
     @Test fun schemasHaveExactlyOneDefinitionPerAvailableToolAndFreshMutableObjects() {
-        for (screen in listOf(false, true)) for (ssh in listOf(false, true)) for (skills in listOf(false, true)) for (delegation in listOf(false, true)) for (browser in listOf(false, true)) {
-            val schema = AiController.schemas(screen, ssh, skills, delegation, browser)
+        for (screen in listOf(false, true)) for (skills in listOf(false, true)) for (delegation in listOf(false, true)) for (browser in listOf(false, true)) {
+            val schema = AiController.schemas(screen, skills, delegation, browser)
             val names = (0 until schema.length()).map { schema.getJSONObject(it).getJSONObject("function").getString("name") }
-            val expected = AiTool.entries.filter { (screen || it != AiTool.AndroidTest) && (ssh || it != AiTool.SshRemote) && (skills || it != AiTool.LoadSkill) && (delegation || it != AiTool.DelegateReadOnly) && (browser || it != AiTool.Browser) && it != AiTool.DeviceShell }.map { it.wire }
+            val expected = AiTool.entries.filter { (screen || it != AiTool.AndroidTest) && (skills || it != AiTool.LoadSkill) && (delegation || it != AiTool.DelegateReadOnly) && (browser || it != AiTool.Browser) && it != AiTool.DeviceShell }.map { it.wire }
             assertEquals(expected.toSet(), names.toSet())
             assertEquals(expected.size, names.size)
             repeat(schema.length()) { index ->
@@ -25,12 +25,12 @@ class AiToolRegistryDeviceTest {
                 assertTrue(parameters.getJSONObject("properties").has("reason"))
             }
             schema.getJSONObject(0).getJSONObject("function").put("name", "tampered")
-            assertEquals(names.first(), AiController.schemas(screen, ssh, skills, delegation, browser).getJSONObject(0).getJSONObject("function").getString("name"))
+            assertEquals(names.first(), AiController.schemas(screen, skills, delegation, browser).getJSONObject(0).getJSONObject("function").getString("name"))
         }
     }
 
     @Test fun descriptorsCoverMetadataPermissionTargetsAndUnknownNamesAreNotExecutable() {
-        val all = AiToolRegistry.definitions(screen = true, ssh = true, skills = true, delegation = true, browser = true, deviceShell = true)
+        val all = AiToolRegistry.definitions(screen = true, skills = true, delegation = true, browser = true, deviceShell = true)
         assertEquals(AiTool.entries.toSet(), all.map { it.tool }.toSet())
         assertEquals(AiTool.entries.size, all.size)
         assertNull(AiToolRegistry.named("unregistered_tool"))
@@ -61,7 +61,6 @@ class AiToolRegistryDeviceTest {
         rejects(AiTool.AndroidTest, JSONObject().put("action", "prepare").put("path", ""))
         rejects(AiTool.AndroidTest, JSONObject().put("action", "observe").put("package", "unapproved"))
         rejects(AiTool.AndroidTest, JSONObject().put("action", "observe").put("path", "old.apk"))
-        rejects(AiTool.SshRemote, JSONObject().put("action", "exec").put("password", "must-not-be-model-input"))
         rejects(AiTool.UseMcp, JSONObject().put("server_id", "x").put("method", "tools/list").put("params", JSONArray()))
         rejects(AiTool.ReadCommandLog, JSONObject().put("run_id", "not-a-uuid"))
         rejects(AiTool.LoadSkill, JSONObject().put("skill", 12))
@@ -88,7 +87,7 @@ class AiToolRegistryDeviceTest {
         assertEquals("Plan", AiToolRegistry.target(AiTool.UpdatePlan, JSONObject(), "Plan"))
         assertEquals("server · tools/call · search", AiToolRegistry.target(AiTool.UseMcp,
             JSONObject().put("server_id", "server").put("method", "tools/call").put("params", JSONObject().put("name", "search")), "Plan"))
-        val all = AiController.schemas(screen = true, ssh = true)
+        val all = AiController.schemas(screen = true)
         fun actions(name: String): List<String> {
             val schema = (0 until all.length()).map { all.getJSONObject(it).getJSONObject("function") }.single { it.getString("name") == name }
             val values = schema.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
@@ -98,7 +97,6 @@ class AiToolRegistryDeviceTest {
         assertTrue("authorize" in actions("android_test"))
         assertTrue("launch" in actions("android_test"))
         assertTrue(actions("android_test").none { it in setOf("prepare", "install") })
-        assertEquals(AiToolRegistry.SSH_ACTIONS, actions("ssh_remote"))
     }
 
     @Test fun screenWaitAndScrollSchemasDescribeBoundedObservationAndFreshSnapshots() {
