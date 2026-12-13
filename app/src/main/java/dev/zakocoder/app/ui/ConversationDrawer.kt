@@ -44,9 +44,9 @@ private class DrawerHistory {
     var retry by mutableIntStateOf(0)
 }
 
-private fun LazyItemScope.drawerRow(): Modifier = Modifier.animateItem(
-    fadeInSpec = tween(140), placementSpec = tween(180), fadeOutSpec = tween(100),
-)
+private fun Modifier.drawerRow(scope: LazyItemScope): Modifier = with(scope) {
+    this@drawerRow.animateItem(fadeInSpec = tween(140), placementSpec = tween(180), fadeOutSpec = tween(100))
+}
 
 /** Only the conversation region scrolls; utility navigation belongs to the fixed drawer footer. */
 @Composable
@@ -183,7 +183,7 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
                 val current = threads.project == id
                 item(key = "project:$id", contentType = "workspace") {
                     val angle by animateFloatAsState(if (open) 90f else 0f, tween(180), label = "workspace-chevron")
-                    Column(drawerRow().fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Column(Modifier.drawerRow(this).fillMaxWidth().padding(horizontal = 12.dp)) {
                         // The separator travels with the following header; the last group has none below it.
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 12.dp),
                             thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
@@ -208,19 +208,19 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
                     failed -> item(key = "retry:$id", contentType = "retry") {
                         WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
                             if (current) onManage() else history?.let { it.retry++ }
-                        }, modifier = drawerRow().padding(start = 40.dp, end = 12.dp)) {
+                        }, modifier = Modifier.drawerRow(this).padding(start = 40.dp, end = 12.dp)) {
                             Text(stringResource(R.string.drawer_history_retry), fontSize = 12.sp)
                         }
                     }
                     conversations == null -> item(key = "loading:$id", contentType = "loading") {
-                        Text(stringResource(R.string.loading), drawerRow().padding(start = 52.dp, top = 12.dp, bottom = 12.dp, end = 12.dp),
+                        Text(stringResource(R.string.loading), Modifier.drawerRow(this).padding(start = 52.dp, top = 12.dp, bottom = 12.dp, end = 12.dp),
                             style = MaterialTheme.typography.bodySmall)
                     }
                     else -> {
                         items(conversations, key = { "thread:$id:${it.id}" }, contentType = { "thread" }) { conversation ->
                             val selected = current && threads.conversation == conversation.id
                             Text(conversation.title.ifBlank { stringResource(R.string.ai_empty_conversation) },
-                                drawerRow().fillMaxWidth().padding(start = 40.dp, end = 12.dp, top = 2.dp, bottom = 2.dp)
+                                Modifier.drawerRow(this).fillMaxWidth().padding(start = 40.dp, end = 12.dp, top = 2.dp, bottom = 2.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f) else androidx.compose.ui.graphics.Color.Transparent)
                                     .semantics { this.selected = selected }
@@ -234,7 +234,7 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
                         }
                         item(key = "create:$id", contentType = "create") {
                             WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { onOpen(id, null) }, enabled = canCreate && history?.loading != true,
-                                modifier = drawerRow().padding(start = 40.dp, end = 12.dp).heightIn(min = 48.dp)) {
+                                modifier = Modifier.drawerRow(this).padding(start = 40.dp, end = 12.dp).heightIn(min = 48.dp)) {
                                 WorkbenchIcon(Glyph.Add, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(8.dp))
                                 Text(stringResource(if (project.general) R.string.drawer_new_conversation else R.string.drawer_new_in_workspace), fontSize = 12.sp)
                             }
