@@ -1,23 +1,14 @@
 package dev.zakocoder.app.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -25,9 +16,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.zakocoder.app.R
 import dev.zakocoder.app.ai.*
@@ -38,43 +26,13 @@ internal fun AiModelPicker(ai: AiController, close: () -> Unit, onManage: () -> 
     val state by ai.models.state.collectAsStateWithLifecycle()
     val task by ai.state.collectAsStateWithLifecycle()
     if (!LocalWorkbenchPageInteractive.current) return
-    val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val maxHeight = with(density) { (window.height * .4f).toDp() }
-    val width = with(density) { window.width.toDp() - 32.dp }.coerceAtMost(240.dp)
-    val gap = with(density) { 4.dp.roundToPx() }
-    val position = remember(gap) { object : PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-            val edge = gap * 2
-            val x = (anchorBounds.right - popupContentSize.width + edge).coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap))
-            val above = anchorBounds.top - popupContentSize.height - gap
-            val y = (if (above >= gap) above else anchorBounds.bottom + gap).coerceIn(gap, maxOf(gap, windowSize.height - popupContentSize.height - gap))
-            return IntOffset(x, y)
-        }
-    } }
     var closing by remember { mutableStateOf(false) }
     var navigate by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(closing) {
-        progress.animateTo(if (closing) 0f else 1f, tween(160))
-        if (closing) { close(); navigate?.invoke() }
-    }
-    Popup(popupPositionProvider = position, onDismissRequest = { closing = true }, properties = PopupProperties(focusable = true)) {
-        Box(Modifier.pointerInput(closing) {
-            if (closing) awaitPointerEventScope {
-                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-            }
-        }.graphicsLayer {
-            alpha = progress.value; scaleX = .97f + .03f * progress.value; scaleY = scaleX
-            translationY = (1 - progress.value) * 5.dp.toPx()
-        }.padding(8.dp)) {
-            Surface(Modifier.width(width).heightIn(max = maxHeight).testTag("ai-model-popover"),
-                color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                AiModelPickerContent(state, task.active || task.restoring, dismissing = closing,
-                    onSelect = ai.models::selectModel, onReasoning = ai.models::setReasoning,
-                    onRetry = ai.models::retry, onManage = { navigate = onManage; closing = true })
-            }
-        }
+    ComposerPopover(closing, alignRight = true, maxWidth = 240.dp, heightFraction = .4f, tag = "ai-model-popover",
+        onDismiss = { closing = true }, onClosed = { close(); navigate?.invoke() }) {
+        AiModelPickerContent(state, task.active || task.restoring, dismissing = closing,
+            onSelect = ai.models::selectModel, onReasoning = ai.models::setReasoning,
+            onRetry = ai.models::retry, onManage = { navigate = onManage; closing = true })
     }
 }
 
@@ -96,7 +54,7 @@ internal fun AiModelPickerContent(state: AiModelsState, locked: Boolean,
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box(Modifier.fillMaxWidth().height(2.dp)) {
-            if (state.loading || state.saving || state.probing) LinearProgressIndicator(Modifier.fillMaxSize())
+            if (state.loading || state.saving || state.probing) WorkbenchLinearProgressIndicator(Modifier.fillMaxSize())
         }
         if (locked) Text(stringResource(R.string.ai_models_task_locked), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -129,9 +87,9 @@ internal fun AiModelPickerContent(state: AiModelsState, locked: Boolean,
 
 @Composable
 private fun PickerRow(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
         .semantics { this.selected = selected }
-        .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
+        .clickable(enabled = enabled, role = Role.RadioButton, onClick = rememberWorkbenchClickFeedback(onClick)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

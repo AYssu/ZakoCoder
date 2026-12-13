@@ -1,22 +1,13 @@
 package dev.zakocoder.app.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -48,6 +39,7 @@ internal fun AiPermissionsSheet(workbench: Workbench, projectName: String, dismi
     var advanced by remember(state.projectId) { mutableStateOf(false) }
     var pendingSelection by remember(state.projectId) { mutableStateOf<AiPolicy?>(null) }
     fun saveSelection(policy: AiPolicy) {
+        if (closing) return
         if (policy == state.policy) { close(); return }
         pendingSelection = policy
         workbench.ai.setPolicy(policy)
@@ -55,69 +47,76 @@ internal fun AiPermissionsSheet(workbench: Workbench, projectName: String, dismi
     LaunchedEffect(state.permissionsSaving, state.policy, pendingSelection) {
         if (pendingSelection != null && !state.permissionsSaving && state.policy == pendingSelection) close()
     }
-    val enabled = !closing && !state.permissionsLoading && !state.permissionsSaving && !state.restoring
+    val enabled = !state.permissionsLoading && !state.permissionsSaving && !state.restoring
     val currentPreset = AiPermissionPresets.matching(state.policy)
-    fun choose(policy: AiPolicy, dangerous: Boolean) { if (dangerous) confirming = policy else saveSelection(policy) }
-    PermissionPopover(closing, onDismiss = { if (advanced) advanced = false else close() }, onClosed = dismiss) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (advanced) IconButton(onClick = { advanced = false }, modifier = Modifier.size(44.dp)) {
-                WorkbenchIcon(Glyph.Back, size = 16.dp, description = stringResource(R.string.ai_permission_advanced_hide))
-            }
-            Text(stringResource(if (advanced) R.string.ai_permission_advanced_show else R.string.ai_permissions),
-                Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!advanced) IconButton(onClick = { advanced = true }, modifier = Modifier.size(44.dp)
-                .testTag("ai-permission-more")) {
-                WorkbenchIcon(Glyph.More, size = 18.dp, description = stringResource(R.string.ai_permission_more))
-            }
-        }
-        if (state.permissionsLoading || state.permissionsSaving) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-        if (advanced) {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp).testTag("ai-permission-advanced"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(projectName, fontSize = 11.sp)
-                Text(stringResource(R.string.ai_permission_scope), fontSize = 10.sp, lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(stringResource(R.string.ai_permission_preset_current, stringResource(permissionModeLabel(currentPreset))),
-                    fontSize = 11.sp)
-                val denied = AiTool.entries.filter { it != AiTool.LoadSkill }.count { state.policy.permission(it) == AiPermission.Deny }
-                if (state.policy.yolo) Text(stringResource(R.string.ai_permission_yolo_boundary), fontSize = 10.sp,
-                    lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (denied > 0) Text(stringResource(R.string.ai_permission_retained_denials, denied), fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                PermissionRow(stringResource(R.string.ai_default_permission), state.policy.default, null, enabled) { permission ->
-                    val value = permission ?: AiPermission.Ask
-                    confirmingPreset = null
-                    choose(state.policy.copy(default = value, yolo = false, mode = null), value == AiPermission.Allow)
+    fun choose(policy: AiPolicy, dangerous: Boolean) {
+        if (closing) return
+        if (dangerous) confirming = policy else saveSelection(policy)
+    }
+    ComposerPopover(closing, alignRight = false, maxWidth = 280.dp, heightFraction = .6f, tag = "ai-permission-popover",
+        onDismiss = { if (advanced) advanced = false else close() }, onClosed = dismiss) {
+        Column(Modifier.padding(bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (advanced) WorkbenchIconButton(onClick = rememberWorkbenchClickFeedback { advanced = false }, modifier = Modifier.size(44.dp)) {
+                    WorkbenchIcon(Glyph.Back, size = 16.dp, description = stringResource(R.string.ai_permission_advanced_hide))
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
-                AiTool.entries.filter { it != AiTool.LoadSkill }.forEach { tool ->
-                    PermissionRow(stringResource(tool.label), state.policy.overrides[tool], state.policy.permission(tool), enabled) { value ->
-                        val overrides = state.policy.overrides.toMutableMap().apply { if (value == null) remove(tool) else put(tool, value) }
+                Text(stringResource(if (advanced) R.string.ai_permission_advanced_show else R.string.ai_permissions),
+                    Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!advanced) WorkbenchIconButton(onClick = rememberWorkbenchClickFeedback { advanced = true }, modifier = Modifier.size(44.dp)
+                    .testTag("ai-permission-more")) {
+                    WorkbenchIcon(Glyph.More, size = 18.dp, description = stringResource(R.string.ai_permission_more))
+                }
+            }
+            if (state.permissionsLoading || state.permissionsSaving) WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+            if (advanced) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp).testTag("ai-permission-advanced"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(projectName, fontSize = 11.sp)
+                    Text(stringResource(R.string.ai_permission_scope), fontSize = 10.sp, lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.ai_permission_preset_current, stringResource(permissionModeLabel(currentPreset))),
+                        fontSize = 11.sp)
+                    val denied = AiTool.entries.filter { it != AiTool.LoadSkill && it != AiTool.ReadMemory }.count { state.policy.permission(it) == AiPermission.Deny }
+                    if (state.policy.yolo) Text(stringResource(R.string.ai_permission_yolo_boundary), fontSize = 10.sp,
+                        lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (denied > 0) Text(stringResource(R.string.ai_permission_retained_denials, denied), fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PermissionRow(stringResource(R.string.ai_default_permission), state.policy.default, null, enabled) { permission ->
+                        val value = permission ?: AiPermission.Ask
                         confirmingPreset = null
-                        choose(state.policy.copy(overrides = overrides, yolo = false, mode = null), tool.writes && (value ?: state.policy.default) == AiPermission.Allow)
+                        choose(state.policy.copy(default = value, yolo = false, mode = null), value == AiPermission.Allow)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+                    AiTool.entries.filter { it != AiTool.LoadSkill && it != AiTool.ReadMemory }.forEach { tool ->
+                        PermissionRow(stringResource(tool.label), state.policy.overrides[tool], state.policy.permission(tool), enabled) { value ->
+                            val overrides = state.policy.overrides.toMutableMap().apply { if (value == null) remove(tool) else put(tool, value) }
+                            confirmingPreset = null
+                            choose(state.policy.copy(overrides = overrides, yolo = false, mode = null), tool.writes && (value ?: state.policy.default) == AiPermission.Allow)
+                        }
+                    }
+                    Text(stringResource(R.string.ai_permission_running_note), fontSize = 10.sp, lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("ai-permission-presets")) {
+                    AiPermissionPreset.entries.forEach { preset ->
+                        PermissionPresetRow(preset, currentPreset == preset, enabled) {
+                            if (closing) return@PermissionPresetRow
+                            if (currentPreset == preset) { close(); return@PermissionPresetRow }
+                            val policy = AiPermissionPresets.apply(state.policy, preset)
+                            if (preset != AiPermissionPreset.ReadOnly) {
+                                confirmingPreset = preset
+                                confirming = policy
+                            } else saveSelection(policy)
+                        }
                     }
                 }
-                Text(stringResource(R.string.ai_permission_running_note), fontSize = 10.sp, lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("ai-permission-presets")) {
-                AiPermissionPreset.entries.forEach { preset ->
-                    PermissionPresetRow(preset, currentPreset == preset, enabled) {
-                        if (currentPreset == preset) { close(); return@PermissionPresetRow }
-                        val policy = AiPermissionPresets.apply(state.policy, preset)
-                        if (preset != AiPermissionPreset.ReadOnly) {
-                            confirmingPreset = preset
-                            confirming = policy
-                        } else saveSelection(policy)
-                    }
-                }
+            if (pendingSelection != null && !state.permissionsSaving && state.policy != pendingSelection && state.error.isNotBlank()) {
+                Text(stringResource(R.string.ai_permission_save_error), Modifier.padding(12.dp), fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.error)
             }
-        }
-        if (pendingSelection != null && !state.permissionsSaving && state.policy != pendingSelection && state.error.isNotBlank()) {
-            Text(stringResource(R.string.ai_permission_save_error), Modifier.padding(12.dp), fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.error)
         }
     }
     confirming?.let { policy -> WorkbenchAlertDialog(onDismissRequest = { confirming = null }, title = { Text(stringResource(if (confirmingPreset == AiPermissionPreset.Yolo) R.string.ai_permission_yolo_confirm_title else R.string.ai_auto_allow_title)) },
@@ -135,7 +134,7 @@ internal fun AiPermissionsSheet(workbench: Workbench, projectName: String, dismi
 private fun PermissionPresetRow(preset: AiPermissionPreset, selected: Boolean, enabled: Boolean, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
         .semantics { this.selected = selected; role = Role.RadioButton }
-        .clickable(enabled = enabled, role = Role.RadioButton, onClick = choose)
+        .clickable(enabled = enabled, role = Role.RadioButton, onClick = rememberWorkbenchClickFeedback(choose))
         .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         WorkbenchIcon(permissionModeGlyph(preset), Modifier.size(16.dp), tint = permissionModeTint(preset))
@@ -247,40 +246,3 @@ internal fun permissionModeTint(preset: AiPermissionPreset?): androidx.compose.u
 }
 
 /** Keep the real source page visible; only the floating permission card owns its scrolling. */
-@Composable
-private fun PermissionPopover(closing: Boolean, onDismiss: () -> Unit, onClosed: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit) {
-    val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val width = with(density) { window.width.toDp() - 32.dp }.coerceAtMost(280.dp)
-    val height = with(density) { (window.height * .6f).toDp() }
-    val gap = with(density) { 4.dp.roundToPx() }
-    val position = remember(gap) { object : PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
-            popupContentSize: IntSize): IntOffset {
-            val x = (anchorBounds.left - gap * 2).coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap))
-            val above = anchorBounds.top - popupContentSize.height - gap
-            val y = (if (above >= gap) above else anchorBounds.bottom + gap)
-                .coerceIn(gap, maxOf(gap, windowSize.height - popupContentSize.height - gap))
-            return IntOffset(x, y)
-        }
-    } }
-    val progress = remember { Animatable(0f) }
-    val latestClosed by rememberUpdatedState(onClosed)
-    LaunchedEffect(closing) {
-        progress.animateTo(if (closing) 0f else 1f, tween(160))
-        if (closing) latestClosed()
-    }
-    Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Box(Modifier.graphicsLayer {
-            alpha = progress.value
-            scaleX = .97f + .03f * progress.value; scaleY = scaleX
-            translationY = (1 - progress.value) * 5.dp.toPx()
-        }.padding(8.dp)) {
-            Surface(Modifier.width(width).heightIn(max = height).testTag("ai-permission-popover"),
-                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
-                Column(Modifier.padding(bottom = 8.dp), content = content)
-            }
-        }
-    }
-}
