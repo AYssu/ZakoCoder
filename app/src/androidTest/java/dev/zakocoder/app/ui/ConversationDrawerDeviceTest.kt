@@ -163,8 +163,14 @@ class ConversationDrawerDeviceTest {
                     assertEquals(projects[1].id to ids[1], opened.get())
                     click(titles[0])
                     assertEquals(projects[0].id to ids[0], opened.get())
-                    click(base.getString(R.string.drawer_new_conversation), first = true)
+                    click(base.getString(R.string.drawer_new_in_workspace), first = true)
                     assertEquals(projects[0].id to null, opened.get())
+                    opened.set(null)
+                    click(base.getString(R.string.drawer_new_conversation), first = true)
+                    await("New ordinary conversation must use the general workspace") {
+                        val general = host.state.value.projects.singleOrNull { it.general }
+                        general != null && opened.get() == (general.id to null) && !host.state.value.busy
+                    }
                     val previousManage = manage.get()
                     click(base.getString(R.string.drawer_manage_workspaces))
                     assertEquals(previousManage + 1, manage.get())

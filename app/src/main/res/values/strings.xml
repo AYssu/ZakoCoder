@@ -759,12 +759,16 @@
     <string name="terminal_preview_mapping">0.0.0.0 与 [::] 会转换为本机访问地址；自动识别不带输出中的路径、查询参数或片段。</string>
     <string name="terminal_preview_open">在浏览器打开</string>
     <string name="terminal_preview_browser_failed">无法打开浏览器，请检查是否已安装并允许浏览器运行。地址保留，可稍后重试。</string>
+    <string name="ai_worker">编写草稿</string>
+    <string name="ai_worker_desc">只在各自分配的文件范围创建独立草稿。合入仍需通过写入授权和原文校验。</string>
+    <string name="ai_agent_control">管理子任务</string>
+    <string name="ai_agent_control_desc">查看、等待、补充要求或停止本轮助手，放弃尚未应用的草稿。</string>
     <string name="ai_tool_delegate">只读助手</string>
-    <string name="ai_tool_delegate_desc">最多两个独立助手并行查找或审查代码，只能使用当前已允许的读取工具；不能修改文件或执行命令。</string>
+    <string name="ai_tool_delegate_desc">最多两个独立助手并行查找代码、审查变更或分析测试覆盖，只能使用当前已允许的读取工具；不能修改文件或执行命令。</string>
     <string name="ai_agent_settings">任务与自动分工</string>
     <string name="ai_auto_delegate">自动分工</string>
-    <string name="ai_auto_delegate_hint">复杂任务可按需调用查找、审查助手，默认使用当前模型。简单任务直接处理；分工会增加模型用量，未必更快。助手只能使用权限为“允许”的文件读取、目录和搜索工具。</string>
-    <string name="ai_task_limits_hint">任务不设固定请求次数、工具次数、总时长或累计 Token 上限。接近上下文阈值时自动压缩并继续（需开启自动压缩）。连续三次相同工具失败或被拒绝会暂停，避免原地重试；可随时停止任务。</string>
+    <string name="ai_auto_delegate_hint">当前对话可按需并行使用最多两个助手，使用当前模型，额外请求计入用量。</string>
+    <string name="ai_task_limits_hint">助手可并行调查或在指定范围编写独立草稿。主助手负责合入和运行测试；停止任务也会停止所有助手。</string>
     <string name="ai_budget_paused">任务已暂停，进度已保存。可查看诊断中的具体原因，确认后继续。</string>
     <string name="ai_repeated_tool_paused">同一工具以相同参数连续失败或被拒绝，任务已暂停。进度已保存，请检查失败原因或调整要求后继续。</string>
     <string name="ai_budget_continue">继续任务</string>
@@ -775,7 +779,14 @@
     <string name="ai_request_agent">只读助手：%1$s</string>
     <string name="ai_protocol_auto_defaults">切换协议或服务预设时，会自动应用对应的兼容默认值并清理冲突参数；密钥与请求头不会自动发送到新地址，保存和测试时仍会检查来源。</string>
     <string name="ai_child_limited">已达助手额度，返回部分证据</string>
-    <string name="ai_child_progress">%1$s · %2$s · %3$d 轮 · %4$d 次工具 · %5$d 次读取异常</string>
+    <string name="ai_child_progress">%1$s · %2$s · %3$d 轮 · %4$d 次操作</string>
+    <string name="ai_child_errors"> · %1$d 次异常</string>
+    <string name="ai_child_scout">代码定位</string>
+    <string name="ai_child_reviewer">变更审查</string>
+    <string name="ai_child_verifier">测试分析</string>
+    <string name="ai_child_roles">定位 · 规划 · 编写草稿 · 审查 · 测试分析</string>
+    <string name="ai_child_blocked">当前权限不允许分工或未允许任何文件读取工具。</string>
+    <string name="ai_child_busy">任务进行中，结束后可切换。</string>
 
     <string name="workbench_input_error">输入内容有误</string>
     <string name="bundle_codex">Codex CLI</string>

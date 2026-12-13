@@ -1,0 +1,28 @@
+<resources>
+    <string name="verification_title">本轮验收</string>
+    <string name="verification_expand">展开验收记录</string>
+    <string name="verification_collapse">收起验收记录</string>
+    <string name="verification_issues">有检查失败</string>
+    <string name="verification_partial">记录不完整</string>
+    <string name="verification_pass_count">%1$d 项通过</string>
+    <string name="verification_passed">通过</string>
+    <string name="verification_unverified">未验证</string>
+    <string name="verification_not_run">未运行</string>
+    <string name="verification_unknown">记录不足</string>
+    <string name="verification_device">设备验证</string>
+    <string name="verification_duration">用时 %1$s</string>
+    <string name="verification_files">变更 %1$d 个文件</string>
+    <string name="verification_agents">助手完成 %1$d/%2$d</string>
+    <string name="verification_failed_tools">工具失败 %1$d 次</string>
+    <string name="verification_scope">仅反映本轮检查结果。文件再次修改后需重新验证。</string>
+    <string name="verification_limited">本轮记录或文件采样不完整，未保留的操作无法核实。</string>
+    <string name="verification_receipts">执行记录</string>
+    <string name="verification_logs">查看这次操作的日志</string>
+    <string name="verification_exit">退出码 %1$d</string>
+    <string name="verification_remaining">再看 %1$d 条</string>
+    <string name="verification_changes">查看变更</string>
+    <string name="verification_checkpoint">检查点与恢复</string>
+    <string name="verification_auto_title">自动验证</string>
+    <string name="verification_auto_hint">写入源码后，若识别出项目类型，助手会在回复前按现有命令权限运行构建或测试。核对结果会额外请求模型，计入用量。</string>
+    <string name="verification_auto_denied">当前禁止执行命令，自动验证不会运行。</string>
+</resources>

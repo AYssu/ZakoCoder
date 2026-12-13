@@ -36,12 +36,13 @@ internal fun aiToolGlyph(tool: AiTool?): Glyph = when (tool) {
     AiTool.StartTerminal, AiTool.SendTerminalInput, AiTool.CloseTerminal, AiTool.DeviceShell -> Glyph.Terminal
     AiTool.ReadFile, AiTool.WriteFile, AiTool.EditFile -> Glyph.File
     AiTool.ListFiles, AiTool.MakeDirectory -> Glyph.Projects
-    AiTool.SearchFiles, AiTool.SearchMemory -> Glyph.Search
+    AiTool.SearchFiles, AiTool.RecallHistory, AiTool.SearchMemory -> Glyph.Search
+    AiTool.ReadMemory -> Glyph.File
     AiTool.UpdatePlan, AiTool.SetTaskMode -> Glyph.History
     AiTool.EnvironmentStatus, AiTool.InstallEnvironment -> Glyph.Environment
     AiTool.Browser -> Glyph.Globe
     AiTool.AndroidTest -> Glyph.ReadOnly
-    AiTool.AskUser, AiTool.DelegateReadOnly -> Glyph.Ai
+    AiTool.AskUser, AiTool.DelegateReadOnly, AiTool.DelegateWorker, AiTool.AgentControl -> Glyph.Ai
     else -> Glyph.Extensions
 }
 
@@ -70,9 +71,9 @@ internal fun AiPlanPanel(plan: List<AiPlanStep>, active: Boolean, panel: Int) {
         Column {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { stateDescription = reported }
-                .clickable(role = Role.Button, onClickLabel = action) {
+                .clickable(role = Role.Button, onClickLabel = action, onClick = rememberWorkbenchClickFeedback {
                     choices = choices.copyOf().also { it[panel] = if (expanded) 0 else 1 }
-                }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                }).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 WorkbenchIcon(Glyph.History, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(stringResource(R.string.ai_current_plan), Modifier.weight(1f).padding(start = 8.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(stringResource(R.string.ai_plan_progress, plan.count { it.status == "completed" }, plan.size), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -103,6 +104,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
             if (expanded) resultLocation.bringIntoView()
         }
     }
+    val delegation = event.tool == AiTool.DelegateReadOnly || event.tool == AiTool.DelegateWorker
     val expandAction = stringResource(if (expanded) R.string.ai_tool_collapse else R.string.ai_tool_details)
     val expandState = stringResource(if (expanded) R.string.mobile_expanded else R.string.mobile_collapsed)
     val color = if (event.status == AiToolStatus.Failed) MaterialTheme.colorScheme.error
@@ -111,7 +113,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
         else androidx.compose.ui.graphics.Color.Transparent), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .semantics { stateDescription = expandState }
-            .clickable(role = Role.Button, onClickLabel = expandAction) { expanded = !expanded }
+            .clickable(role = Role.Button, onClickLabel = expandAction, onClick = rememberWorkbenchClickFeedback { expanded = !expanded })
             .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WorkbenchIcon(aiToolGlyph(event.tool), Modifier.size(14.dp), tint = color)
@@ -126,6 +128,10 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
             }
             WorkbenchIcon(if (expanded) Glyph.Up else Glyph.Down, Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (delegation && event.preview.isNotBlank() &&
+            event.status in setOf(AiToolStatus.Running, AiToolStatus.Succeeded, AiToolStatus.Incomplete, AiToolStatus.Failed)) {
+            Text(event.preview, Modifier.padding(start = 22.dp), style = MaterialTheme.typography.bodySmall, color = color)
         }
         // Pending approval and failures stay visible without requiring the detail disclosure.
         if (event.status == AiToolStatus.Waiting) {
@@ -153,7 +159,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
                     style = MaterialTheme.typography.labelSmall, color = color) }
                 Text(stringResource(R.string.ai_tool_parameters), style = MaterialTheme.typography.labelSmall)
                 CodeDetail(event.input)
-                if (event.preview.isNotEmpty()) CodeDetail(event.preview)
+                if (event.preview.isNotEmpty() && !delegation) CodeDetail(event.preview)
                 if (event.output.isNotEmpty()) {
                     Text(stringResource(R.string.ai_tool_output), style = MaterialTheme.typography.labelSmall)
                     CodeDetail(event.output, Modifier.bringIntoViewRequester(resultLocation), animated = event.status == AiToolStatus.Running)
@@ -162,7 +168,8 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
                     style = MaterialTheme.typography.labelSmall)
             }
         }
-        if (!expanded && event.status == AiToolStatus.Failed && event.output.isNotEmpty()) {
+        if (!expanded && event.status == AiToolStatus.Failed && event.output.isNotEmpty() &&
+            (!delegation || event.preview.isBlank())) {
             Text(event.output.take(800), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall, maxLines = 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

@@ -82,7 +82,7 @@ open class AiHistoryStore(private val directory: File) {
     open fun listConversations(projectId: String): List<AiConversation> = summaries(records(projectId))
 
     /** Streaming projection: provider replay/context fields never enter the search document. */
-    private fun readSearchRecord(file: File, checkCancelled: () -> Unit): JSONObject {
+    private fun readSearchRecord(file: File, checkCancelled: () -> Unit, bodiesOnly: Boolean = false): JSONObject {
         var bytes = 0L
         var displayChars = 0L
         val input = object : java.io.FilterInputStream(AtomicFile(file).openRead()) {
@@ -136,9 +136,10 @@ open class AiHistoryStore(private val directory: File) {
             while (reader.hasNext()) {
                 checkCancelled()
                 when (val key = reader.nextName()) {
-                    "schemaVersion", "id", "title", "updated", "error" -> result.put(key, scalar())
-                    "timeline" -> result.put(key, entries(setOf("id", "text", "tool", "role", "turn", "reasoning"), 512))
-                    "events" -> result.put(key, entries(setOf("id", "output", "turn"), 64))
+                    "schemaVersion", "id", "title", "updated", "error", "ownerProjectId" -> result.put(key, scalar())
+                    "timeline" -> result.put(key, entries(if (bodiesOnly) setOf("id", "text", "tool", "role", "inputLength")
+                        else setOf("id", "text", "tool", "role", "turn", "reasoning"), 512))
+                    "events" -> if (bodiesOnly) reader.skipValue() else result.put(key, entries(setOf("id", "output", "turn"), 64))
                     else -> reader.skipValue()
                 }
             }
@@ -147,6 +148,62 @@ open class AiHistoryStore(private val directory: File) {
             checkCancelled()
             result
         }
+    }
+
+    /** Project only visible messages, never request bodies, referenced files or reasoning. */
+    internal fun semanticCandidates(projects: List<String>, exclude: String?, check: () -> Unit): AiConversationSearchResult {
+        val rows = java.util.PriorityQueue<AiConversationSearchHit>(compareBy { it.updated })
+        var bytes = 0L; var skipped = 0; var scanned = 0; var partial = projects.size > 1024
+        for (projectId in projects.distinct().take(1024)) {
+            check()
+            val directory = project(projectId)
+            if (!directory.exists()) continue
+            if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) { skipped++; continue }
+            val files = directory.listFiles()
+            if (files == null || files.size > 64) { skipped++; continue }
+            for (name in files.map { it.name.removeSuffix(".bak") }.distinct()) {
+                check()
+                if (!name.endsWith(".json") || name == "selected.json" || name == "$exclude.json") continue
+                try {
+                    val file = File(directory, session(name.removeSuffix(".json")))
+                    val backup = File(directory, "$name.bak")
+                    require(!Files.isSymbolicLink(file.toPath()) && !Files.isSymbolicLink(backup.toPath()))
+                    val size = (if (backup.exists()) backup else file).length()
+                    require(size in 1..64L * 1024 * 1024)
+                    if (bytes + size > AiConversationSearch.MAX_SCAN_BYTES) { partial = true; continue }
+                    bytes += size
+                    val json = readSearchRecord(file, check, bodiesOnly = true)
+                    require(json.getString("id") == file.nameWithoutExtension)
+                    if (exclude != null && json.optString("ownerProjectId", projectId) != projectId) continue
+                    val entries = json.getJSONArray("timeline")
+                    val title = json.getString("title").take(80)
+                    val updated = json.getLong("updated")
+                    val pending = mutableListOf<AiConversationSearchHit>()
+                    for (i in entries.length() - 1 downTo 0) {
+                        check()
+                        if (pending.size == 64) { partial = true; break }
+                        val e = entries.getJSONObject(i)
+                        val kind = when (e.getString("role")) {
+                            "User" -> AiConversationSearchKind.User
+                            "Assistant" -> AiConversationSearchKind.Assistant
+                            else -> continue
+                        }
+                        if (!e.isNull("tool")) continue
+                        val body = e.getString("text")
+                        val text = if (kind == AiConversationSearchKind.User) body.take(e.optInt("inputLength", body.substringBefore("\n\n[Referenced ").length).coerceIn(0, body.length)) else body
+                        if (text.isBlank() || dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(text) ||
+                            dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(title)) continue
+                        if (text.length > 1800) partial = true
+                        pending += AiConversationSearchHit(projectId, file.nameWithoutExtension, e.getString("id").take(100),
+                            title, updated, kind, if (text.length > 1800) text.take(900) + " … " + text.takeLast(900) else text, -1, -1)
+                    }
+                    for (row in pending) { rows.add(row); if (rows.size > 1024) { rows.poll(); partial = true } }
+                    scanned++
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { skipped++ }
+            }
+        }
+        return AiConversationSearchResult(rows.sortedByDescending { it.updated }, scanned, skipped, partial || skipped > 0)
     }
 
     /** Blocking, read-only full transcript search. The controller holds its history mutex on IO.
@@ -291,7 +348,7 @@ open class AiHistoryStore(private val directory: File) {
         val origin = json.optString("ownerProjectId")
         if (origin.isEmpty() || origin == projectId) return state
         // Chat history and attachments travel; grants, old-root rollback and pending work don't.
-        return state.copy(checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
+        return state.copy(resumePoint = null, autoVerify = false, agentRoutes = emptyMap(), checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
             references = emptyList(), queuedMessages = emptyList(), questionContinuation = null,
             taskRecovery = "", recoveryNotes = (state.recoveryNotes + "This conversation was moved to another work directory. Previous tool outputs describe the previous directory. Inspect current files before acting; old rollback checkpoints and permissions do not transfer.").takeLast(4))
     }
@@ -459,6 +516,9 @@ open class AiHistoryStore(private val directory: File) {
         .put("phase", state.phase.name).put("trimmed", state.historyTrimmed)
         .put("round", state.round).put("toolCount", state.toolCount)
         .put("automaticDelegation", state.automaticDelegation)
+        .put("autoVerify", state.autoVerify).put("resumePoint", state.resumePoint?.encode())
+        .put("agentRecords", AiAgentRecords.encode(state.agentRecords))
+        .put("agentRoutes", AiAgentRecords.encodeRoutes(state.agentRoutes))
         .put("planningMode", state.planningMode)
         .put("taskUsage", JSONObject().put("requests", state.taskUsage.requests).put("tools", state.taskUsage.tools)
             .put("tokens", state.taskUsage.tokens).put("estimatedRequests", state.taskUsage.estimatedRequests).put("elapsedMs", state.taskUsage.elapsedMs))
@@ -579,12 +639,10 @@ open class AiHistoryStore(private val directory: File) {
                     "user" -> {
                         // App-generated dynamic evidence is appended only after a complete tool
                         // batch. Ordinary user turns keep the original pre-assistant ordering.
-                        val stateUpdate = message.optString("content").startsWith(AI_CONTEXT_UPDATE) &&
-                            message.keys().asSequence().toSet() in setOf(setOf("role", "content"), setOf("role", "content", AI_SKILL_SNAPSHOT)) &&
-                            turn.getJSONObject(messageIndex - 1).let { previous ->
-                                previous.optString("role") == "tool" || steeringMessage(previous)
-                            }
-                        require(pending.isEmpty() && (!seenAssistant || stateUpdate || steering))
+                        val stateUpdate = isContextUpdate(message) && turn.getJSONObject(messageIndex - 1).let { previous ->
+                            previous.optString("role") == "tool" || steeringMessage(previous) || agentEvidence(previous)
+                        }
+                        require(pending.isEmpty() && (!seenAssistant || stateUpdate || steering || agentEvidence(message)))
                     }
                     "assistant" -> {
                         seenAssistant = true
@@ -592,8 +650,10 @@ open class AiHistoryStore(private val directory: File) {
                         val calls = message.optJSONArray("tool_calls")
                         if (calls == null || calls.length() == 0) {
                             // A late supplement may arrive after the provider's first final reply.
-                            // Only a validated steering envelope can reopen that same task.
-                            require(messageIndex == turn.length() - 1 || steeringMessage(turn.getJSONObject(messageIndex + 1)))
+                            // A late local child result may also require a final synthesis.
+                            require(messageIndex == turn.length() - 1 || turn.getJSONObject(messageIndex + 1).let {
+                                steeringMessage(it) || agentEvidence(it)
+                            })
                         }
                         else {
                             require(calls.length() <= 8 && messageIndex < turn.length() - 1)
@@ -649,9 +709,12 @@ open class AiHistoryStore(private val directory: File) {
             require(ids.length() <= 4)
             (0 until ids.length()).map { index -> (ids.get(index) as? String ?: error("invalid_attachment_id")).also { require(AiFileAttachments.validId(it)) } }
         } else emptyList()
-        val state = AiState(fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", false), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
-            round = if (continuation != null) json.optInt("round").also { require(it >= 0) } else 0,
-            toolCount = if (continuation != null) json.optInt("toolCount").also { require(it >= 0) } else 0, turnTimings = timings, turnStatistics = statistics, checkpointId = checkpointId, conversationId = json.getString("id"), turn = json.getInt("turn"), timeline = timeline, events = restored, plan = plan,
+        val resume = AiTaskResume.decode(json.optJSONObject("resumePoint"))?.takeIf { continuation == null &&
+            it.turn == json.getInt("turn") && it.conversation == json.getString("id") }
+        val state = AiState(resumePoint = resume, autoVerify = json.opt("autoVerify") == true, agentRecords = AiAgentRecords.decode(json.optJSONArray("agentRecords")),
+            agentRoutes = AiAgentRecords.decodeRoutes(json.optJSONObject("agentRoutes")), fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", true), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
+            round = if (continuation != null || resume != null) json.optInt("round").also { require(it >= 0) } else 0,
+            toolCount = if (continuation != null || resume != null) json.optInt("toolCount").also { require(it >= 0) } else 0, turnTimings = timings, turnStatistics = statistics, checkpointId = checkpointId, conversationId = json.getString("id"), turn = json.getInt("turn"), timeline = timeline, events = restored, plan = plan,
             contextSummary = summary, contextCompactions = compactions, contextChars = contextChars,
             estimatedContextTokens = json.optLong("estimatedContextTokens", 0).coerceAtLeast(0), contextWindowTokens = json.optInt("contextWindowTokens", 128000).coerceIn(8192, 2097152),
             contextOutputReserveTokens = json.optInt("contextOutputReserveTokens", 8192).coerceAtLeast(0),

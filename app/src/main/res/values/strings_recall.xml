@@ -1,0 +1,7 @@
+<resources>
+    <string name="recall_history">检索工作区对话</string>
+    <string name="recall_history_desc">在同一工作区的其他对话内查找相关消息，将匹配片段提供给当前模型。</string>
+    <string name="recall_similar">相似的已有记忆 · %1$s</string>
+    <string name="recall_semantic">按含义查找对话正文</string>
+    <string name="recall_semantic_hint">输入任务或问题，查找表述不同但含义相近的对话正文。只在本机匹配。</string>
+</resources>

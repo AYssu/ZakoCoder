@@ -54,6 +54,22 @@ internal class AiContextCache(initial: Map<String, String> = emptyMap()) {
     }
 }
 
+internal fun isContextUpdate(item: JSONObject) = item.optString("role") == "user" &&
+    item.optString("content").startsWith(AI_CONTEXT_UPDATE) &&
+    item.keys().asSequence().all { it == "role" || it == "content" || it == AI_SKILL_SNAPSHOT }
+
+/** A restored boundary may already contain the sample taken before a failed request.
+ * Keep the original observations and skill metadata, but only one envelope per batch.
+ */
+internal fun appendContextUpdate(messages: JSONArray, update: JSONObject, resumedTail: JSONObject?) {
+    val tail = messages.optJSONObject(messages.length() - 1)
+    if (tail != null && tail === resumedTail && isContextUpdate(tail)) {
+        tail.put("content", tail.getString("content") + "\n" + update.getString("content"))
+    } else {
+        messages.put(update)
+    }
+}
+
 /** Dynamic state is added after complete tool batches. Do not let that envelope hide the batch. */
 internal fun contextBeforeStateUpdates(messages: JSONArray): JSONArray {
     var end = messages.length()

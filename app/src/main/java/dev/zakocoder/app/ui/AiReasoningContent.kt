@@ -1,5 +1,12 @@
 package dev.zakocoder.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -12,11 +19,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,7 +50,9 @@ internal fun AiReasoningContent(entry: AiEntry, modifier: Modifier = Modifier, s
     var resumeAtEnd by remember(entry.id) { mutableStateOf(false) }
     var resumedPreview by remember(entry.id) { mutableStateOf<String?>(null) }
     var revealingLatest by remember(entry.id) { mutableStateOf(false) }
-    val preview = remember(displayedReasoning, streaming) { AiReasoningPreview.of(displayedReasoning, streaming) }
+    // Keep the live tail while the answer folds this card. On re-open, use the retained history preview.
+    var liveTail by remember(entry.id) { mutableStateOf(streaming) }
+    val preview = remember(displayedReasoning, liveTail) { AiReasoningPreview.of(displayedReasoning, liveTail) }
     val currentPreview by rememberUpdatedState(preview)
     val readingInteraction by rememberUpdatedState(onReadingInteraction)
     val readingResume by rememberUpdatedState(onReadingResume)
@@ -54,10 +66,16 @@ internal fun AiReasoningContent(entry: AiEntry, modifier: Modifier = Modifier, s
             follow = false
         }
     }
-    LaunchedEffect(streaming) { expanded = streaming; pausedPreview = null; follow = true; resumeAtEnd = false }
+    LaunchedEffect(streaming) {
+        expanded = streaming
+        if (streaming) { liveTail = true; pausedPreview = null }
+        follow = true
+        resumeAtEnd = false
+    }
     LaunchedEffect(revealRequest) {
         if (revealRequest != null) {
             expanded = true
+            liveTail = streaming
             pausedPreview = null
             follow = false
             scroll.scrollTo(0)
@@ -94,24 +112,39 @@ internal fun AiReasoningContent(entry: AiEntry, modifier: Modifier = Modifier, s
         }
     }
     val clipboard = LocalClipboardManager.current
+    val angle by animateFloatAsState(if (expanded) 90f else 0f, tween(180), label = "reasoning-chevron")
+    val disclosure = stringResource(if (expanded) R.string.mobile_expanded else R.string.mobile_collapsed)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha = .025f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp)) {
-        Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onReadingInteraction(); expanded = !expanded }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
+                readingInteraction()
+                if (!expanded && !streaming && liveTail) {
+                    liveTail = false
+                    pausedPreview = null
+                }
+                expanded = !expanded
+            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { stateDescription = disclosure },
+                contentPadding = PaddingValues(vertical = 4.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WorkbenchIcon(Glyph.Ai, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    WorkbenchIcon(Glyph.Ai, Modifier.size(14.dp), tint = muted)
                     Text(stringResource(if (streaming) R.string.ai_reasoning_in_progress else R.string.ai_reasoning_title),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = muted)
                     if (!expanded && displayedReasoning.isNotBlank()) Text(
                         displayedReasoning.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty(),
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = muted)
                 }
-                WorkbenchIcon(if (expanded) Glyph.Down else Glyph.Next, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant, description = stringResource(if (expanded) R.string.ai_reasoning_collapse else R.string.ai_reasoning_expand))
+                WorkbenchIcon(Glyph.Next, Modifier.size(14.dp).graphicsLayer { rotationZ = angle }, tint = muted,
+                    description = stringResource(if (expanded) R.string.ai_reasoning_collapse else R.string.ai_reasoning_expand))
             }
             trailingActions?.invoke()
-            }
-            if (expanded) {
+        }
+        // Only a disclosure transition changes height over time. Incoming chunks keep their natural layout.
+        AnimatedVisibility(visible = expanded,
+            enter = fadeIn(tween(140)) + expandVertically(tween(180), expandFrom = Alignment.Top),
+            exit = fadeOut(tween(100)) + shrinkVertically(tween(160), shrinkTowards = Alignment.Top)) {
+            Column(Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.ai_reasoning_provider_hint),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -127,7 +160,7 @@ internal fun AiReasoningContent(entry: AiEntry, modifier: Modifier = Modifier, s
                     else if (streaming) R.string.ai_reasoning_live_preview_limited else R.string.ai_reasoning_preview_limited),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (entry.reasoningTruncated) Text(stringResource(R.string.ai_reasoning_retention_limited), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (streaming && !follow && (awayFromEnd || pausedPreview != null)) TextButton(onClick = {
+                if (streaming && !follow && (awayFromEnd || pausedPreview != null)) WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
                     readingInteraction()
                     scope.launch {
                         revealingLatest = true
@@ -144,7 +177,8 @@ internal fun AiReasoningContent(entry: AiEntry, modifier: Modifier = Modifier, s
                     }
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.ai_reading_reasoning_latest)) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(entry.reasoning)) }, enabled = entry.reasoning.isNotEmpty()) {
+                    WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { clipboard.setText(AnnotatedString(entry.reasoning)) },
+                        enabled = entry.reasoning.isNotEmpty()) {
                         Text(stringResource(R.string.ai_reasoning_copy), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

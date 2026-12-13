@@ -49,7 +49,7 @@ class GitWorkflowUiDeviceTest {
         return result.get()
     }
     private fun label(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }.orEmpty()
-    private fun visible(text: String) = nodes { all -> all.any { label(it) == text && it.boundsInWindow.width > 0 && it.boundsInWindow.height >= it.size.height * .9f } }
+    private fun visible(text: String) = nodes { all -> all.any { (label(it) == text || text in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()) && it.boundsInWindow.width > 0 && it.boundsInWindow.height >= it.size.height * .9f } }
     private fun await(text: String) {
         val deadline = SystemClock.uptimeMillis() + 10000
         while (!visible(text)) { check(SystemClock.uptimeMillis() < deadline) { "Not visible: $text" }; Thread.sleep(50) }
@@ -91,6 +91,15 @@ class GitWorkflowUiDeviceTest {
                     openFile = { events += "open:$it" }, resolve = { events += "resolve:${it.single()}" }, stop = { events += "stop" }, credentials = { url -> events += "credentials:$url" }))
             } } }
             await(context.getString(R.string.git_workflow_fetch)); capture(dark, "overview")
+            assertFalse(visible(context.getString(R.string.git_pr_title)))
+            instrumentation.runOnMainSync { current.value = baseline.copy(remotes = listOf(GitRemote("origin", "https://github.com/example/demo.git"))) }
+            scrollTo(R.string.git_pr_title); click(R.string.git_pr_title)
+            await(context.getString(R.string.git_pr_create)); capture(dark, "pull-requests")
+            assertTrue(visible(context.getString(R.string.git_pr_current)))
+            click(R.string.close); settle()
+            assertTrue(events.isEmpty())
+            instrumentation.runOnMainSync { current.value = baseline }
+            scrollTo(R.string.git_workflow_fetch)
             click(R.string.git_workflow_fetch); assertEquals("fetch:origin", events.last())
             click(R.string.git_workflow_pull); capture(dark, "pull-confirm")
             click(R.string.git_workflow_confirm); assertEquals("pull:origin:false", events.last())
@@ -151,7 +160,7 @@ class GitWorkflowUiDeviceTest {
         val configuration = Configuration(LocalConfiguration.current).apply { uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
         val width = LocalWindowInfo.current.containerSize.width
         CompositionLocalProvider(LocalConfiguration provides configuration, LocalWorkbenchDark provides dark, LocalDensity provides Density(width.coerceAtLeast(1) / 360f, 1.3f)) {
-            MaterialTheme(colorScheme = if (dark) WorkbenchDarkColors else WorkbenchColors, typography = WorkbenchTypography) {
+            WorkbenchMiuixTheme(dark) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding(), content = content)
             }
         }

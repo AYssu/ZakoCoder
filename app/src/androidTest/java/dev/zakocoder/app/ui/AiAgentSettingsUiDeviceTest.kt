@@ -61,7 +61,7 @@ class AiAgentSettingsUiDeviceTest {
                     activity.setContent {
                         val width = LocalWindowInfo.current.containerSize.width
                         CompositionLocalProvider(LocalDensity provides Density(width.coerceAtLeast(1) / 360f, 1.3f), LocalWorkbenchDark provides dark) {
-                            MaterialTheme(colorScheme = if (dark) WorkbenchDarkColors else WorkbenchColors, typography = WorkbenchTypography) {
+                            WorkbenchMiuixTheme(dark) {
                                 val state by controller.state.collectAsState()
                                 WorkbenchSheet(context.getString(R.string.ai_agent_settings), {}) { AiAgentSettings(state, controller) }
                             }
@@ -70,19 +70,19 @@ class AiAgentSettingsUiDeviceTest {
                 }
                 await("ready") { ai.get().state.value.configured && !ai.get().state.value.skillsLoading && !ai.get().state.value.permissionsLoading }
                 Thread.sleep(500); instrumentation.waitForIdleSync()
-                assertFalse(ai.get().state.value.automaticDelegation)
+                assertTrue(ai.get().state.value.automaticDelegation)
                 switchNode { node ->
                     assertFalse(node.config.contains(SemanticsProperties.Disabled))
                     assertTrue(node.config[SemanticsActions.OnClick].action?.invoke() == true)
                 }
-                await("switch applied") { ai.get().state.value.automaticDelegation }
-                await("choice saved") { f.history.load("agent-ui").state?.automaticDelegation == true }
+                await("switch applied") { !ai.get().state.value.automaticDelegation }
+                await("choice saved") { f.history.load("agent-ui").state?.automaticDelegation == false }
                 f.enqueue("Simple response", responseDelayMillis = 2000)
-                instrumentation.runOnMainSync { assertTrue(ai.get().send("Hello")); ai.get().setAutomaticDelegation(false) }
+                instrumentation.runOnMainSync { assertTrue(ai.get().send("Hello")); ai.get().setAutomaticDelegation(true) }
                 await("task running") { ai.get().state.value.active }
                 Thread.sleep(100); instrumentation.waitForIdleSync()
                 switchNode { node -> assertTrue(node.config.contains(SemanticsProperties.Disabled)) }
-                assertTrue(ai.get().state.value.automaticDelegation)
+                assertFalse(ai.get().state.value.automaticDelegation)
                 val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
                 try {
                     File(context.cacheDir, "ui-review/agent-settings/${if (dark) "night" else "day"}.png").apply {

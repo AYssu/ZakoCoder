@@ -1,0 +1,7 @@
+<resources>
+    <string name="memory_organize_failed">记忆整理未完成，原有记忆未丢失。请检查模型连接或记忆权限后重试。</string>
+    <string name="memory_organize_no_source">暂无可整理的已完成任务。完成一次对话后再试。</string>
+    <string name="memory_organize_busy">当前任务正在执行，请在完成后整理记忆。</string>
+    <string name="memory_organize_owner_changed">待整理任务使用了其他模型配置，已暂停。切回原配置后可重试。</string>
+    <string name="memory_organize_permission">记忆整理已暂停。需要允许读取记忆，且不能禁止提出记忆建议。</string>
+</resources>

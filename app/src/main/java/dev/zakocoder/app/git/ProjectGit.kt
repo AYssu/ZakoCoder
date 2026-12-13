@@ -166,7 +166,10 @@ class ProjectGit(
             for (name in names) {
                 val url = execute(id, "$GIT_PREFIX remote get-url -- ${shellArgument(name)}")
                 check(url.exitCode == 0)
-                remotes += GitRemote(name, gitRemoteUrl(url.output.trim()))
+                val address = url.output.trim()
+                val normalized = if (address.startsWith("git@github.com:") && gitPullRequestLinks(address, "main") != null)
+                    "ssh://git@github.com/" + address.removePrefix("git@github.com:") else address
+                remotes += GitRemote(name, gitRemoteUrl(normalized))
             }
             val merge = execute(id, "$GIT_PREFIX rev-parse --verify --quiet MERGE_HEAD")
             check(merge.exitCode in setOf(0, 1))

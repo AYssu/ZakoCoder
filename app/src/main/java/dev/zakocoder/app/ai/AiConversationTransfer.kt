@@ -52,7 +52,8 @@ object AiConversationTransfer {
             entry.copy(toolId = entry.toolId?.takeUnless { missingTool },
                 text = clean(entry.text) + (if (missingTool) "\n[原会话已不再保留此工具结果]" else "") +
                     (if (entry.images.isEmpty()) "" else "\n[${entry.images.size} 个图片附件未包含在导出文件中]"),
-                reasoning = clean(entry.reasoning), images = emptyList(), inputReferences = emptyList(), inputLength = null)
+                reasoning = clean(entry.reasoning), images = emptyList(), inputReferences = emptyList(),
+                inputLength = entry.inputLength?.let { clean(entry.originalInput).length.coerceAtMost(16000).coerceAtMost(clean(entry.text).length) })
         },
         events = state.events.map { event -> event.copy(input = clean(event.input), reason = clean(event.reason),
             target = clean(event.target), preview = clean(event.preview), output = clean(event.output),
@@ -119,7 +120,7 @@ object AiConversationTransfer {
             permission = AiPermission.Ask, permissionSource = dev.zakocoder.app.R.string.ai_permission_default_rule,
             status = if (it.status.terminal) it.status else AiToolStatus.Incomplete) }
         val timeline = checked.timeline.map { it.copy(id = UUID.randomUUID().toString(), toolId = it.toolId?.let(ids::get),
-            images = emptyList(), inputReferences = emptyList(), inputLength = null) }
+            images = emptyList(), inputReferences = emptyList()) }
         val full = continuation(checked)
         val summary = if (full.length <= MAX_SUMMARY_CHARS) full else full.take(5000) +
             "\n[续接上下文省略了中间部分。完整导入记录仍可查看；依赖缺失细节前，应询问用户或重新核对原文。]\n" +
@@ -180,6 +181,7 @@ object AiConversationTransfer {
         document.timeline.forEach {
             text(it.id, 100); check(it.id.isNotBlank()); text(it.text, if (it.role == AiRole.Assistant) 256000 else 64000); text(it.reasoning, 64000)
             check(it.role == AiRole.Assistant || (it.reasoning.isEmpty() && !it.reasoningTruncated))
+            check(it.inputLength == null || it.role == AiRole.User && it.inputLength in 0..minOf(16000, it.text.length))
             turn(it.turn); check(it.toolId == null || it.toolId in ids)
         }
         check(document.timeline.sumOf { it.text.length.toLong() + it.reasoning.length } <= 512000, AiConversationTransferProblem.TooLarge)
@@ -212,7 +214,7 @@ object AiConversationTransfer {
         .put("title", document.title).put("source", document.source).put("handoff", document.handoff).put("error", document.error)
         .put("limited", document.limited)
         .put("timeline", JSONArray(document.timeline.map { JSONObject().put("id", it.id).put("text", it.text)
-            .put("role", it.role.name).put("turn", it.turn).put("toolId", it.toolId)
+            .put("role", it.role.name).put("turn", it.turn).put("toolId", it.toolId).put("inputLength", it.inputLength)
             .put("reasoning", it.reasoning).put("reasoningTruncated", it.reasoningTruncated) }))
         .put("events", JSONArray(document.events.map { JSONObject().put("id", it.id).put("name", it.name)
             .put("input", it.input).put("reason", it.reason).put("target", it.target).put("status", it.status.name)
@@ -233,7 +235,8 @@ object AiConversationTransfer {
         }
         return TransferDocument(root.getString("title"), root.getString("source"),
             timeline = entries("timeline", 512) { AiEntry(it.getString("id"), it.getString("text"), it.nullableString("toolId"),
-                AiRole.valueOf(it.getString("role")), it.exactInt("turn"), it.getString("reasoning"), it.getBoolean("reasoningTruncated")) },
+                AiRole.valueOf(it.getString("role")), it.exactInt("turn"), it.getString("reasoning"), it.getBoolean("reasoningTruncated"),
+                inputLength = if (it.isNull("inputLength")) null else it.exactInt("inputLength")) },
             events = entries("events", 64) { AiToolEvent(it.getString("id"), "", AiTool.named(it.getString("name")),
                 it.getString("name"), it.getString("input"), it.getString("reason"), it.getString("target"),
                 AiToolStatus.valueOf(it.getString("status")), preview = it.getString("preview"), output = it.getString("output"),

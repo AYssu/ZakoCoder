@@ -61,13 +61,15 @@ class AgentMemoryUiDeviceTest {
                 ui.setField(R.string.agent_memory_name, "取消草稿")
                 ui.click(R.string.close)
                 ui.await("Dirty draft asks before discarding") { ui.has(R.string.agent_memory_discard_title) }
-                ui.click(R.string.cancel)
+                ui.clickAndAwaitWindowDismissal(R.string.cancel)
                 ui.await("Keep editing preserves draft") {
                     !ui.has(R.string.agent_memory_discard_title) &&
                         ui.fieldValue(R.string.agent_memory_name) == "取消草稿"
                 }
                 ui.click(R.string.close)
-                ui.click(R.string.agent_memory_discard)
+                ui.await("Discard confirmation reopened") { ui.has(R.string.agent_memory_discard_title) }
+                ui.capture("memory/$theme-discard-confirmation")
+                ui.clickAndAwaitWindowDismissal(R.string.agent_memory_discard)
                 ui.await("Canceled draft does not save") { ui.has(R.string.agent_memory_empty) }
                 assertTrue(controller.state.value.entries.isEmpty())
 
@@ -131,7 +133,7 @@ class AgentMemoryUiDeviceTest {
                 ui.await("Suggestion detail requires explicit confirmation") { ui.has(R.string.agent_memory_confirm_save) }
                 ui.click(R.string.agent_memory_confirm_save)
                 ui.await("Explicit confirmation activates the suggestion") { controller.state.value.proposals.isEmpty() && controller.state.value.entries.singleOrNull()?.enabled == true }
-                assertEquals("错误处理偏好", runBlocking { controller.contextFor("错误处理") }.relevant.single().title)
+                assertEquals("错误处理偏好", runBlocking { controller.contextFor("错误处理") }.directory.single().title)
                 ui.click(context.getString(R.string.agent_memory_filter_all, 1))
                 ui.await("Confirmed memory is listed with saved records") { ui.has("错误处理偏好") }
                 ui.capture("memory/$theme-confirmed")
@@ -210,6 +212,37 @@ internal class UpgradeUiHarness {
         position.get()?.let(::pointer)
         SystemClock.sleep(180)
     }
+    /** Wait for the actual popup window to detach, not just its cleared exit semantics.
+     * Workbench dialogs keep their state until onDismissFinished. Clicking the page while
+     * that popup is exiting can reopen the same state before its old callback clears it.
+     */
+    fun clickAndAwaitWindowDismissal(id: Int) {
+        val label = context.getString(id)
+        reveal(label)
+        val dismissedWindow = AtomicReference<android.view.View>()
+        instrumentation.runOnMainSync {
+            fun containsNode(node: SemanticsNode): Boolean = matches(node, label) || node.children.any(::containsNode)
+            fun containsView(view: android.view.View): Boolean {
+                if (!view.isShown) return false
+                if (view is ViewRootForTest && containsNode(view.semanticsOwner.unmergedRootSemanticsNode)) return true
+                return view is android.view.ViewGroup && (0 until view.childCount).any { containsView(view.getChildAt(it)) }
+            }
+            dismissedWindow.set(requireNotNull(android.view.inspector.WindowInspector.getGlobalWindowViews().lastOrNull { containsView(it) }) {
+                "Missing dialog window for $label"
+            })
+        }
+        click(label)
+        await("Dialog window for $label completed dismissal") {
+            val detached = AtomicReference(false)
+            instrumentation.runOnMainSync {
+                val root = dismissedWindow.get()
+                detached.set(!root.isAttachedToWindow || !root.isShown ||
+                    android.view.inspector.WindowInspector.getGlobalWindowViews().none { it === root })
+            }
+            detached.get()
+        }
+    }
+
     /** Real touch coverage for controls nested in independently clickable cards. */
     fun tap(label: String) {
         reveal(label)
@@ -314,7 +347,12 @@ internal class UpgradeUiHarness {
                 if (view is ViewRootForTest) collect(view.semanticsOwner.unmergedRootSemanticsNode)
                 if (view is android.view.ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
             }
-            android.view.inspector.WindowInspector.getGlobalWindowViews().forEach(::visit)
+            // Retained parent Compose pages remain in WindowInspector during a dialog.
+            // Reading their semantics would falsely report that an obscured source page
+            // is ready and let tests invoke clicks through the modal/exit animation.
+            val windows = android.view.inspector.WindowInspector.getGlobalWindowViews().filter { it.isShown }
+            val foreground = windows.lastOrNull { it.hasWindowFocus() } ?: windows.lastOrNull()
+            foreground?.let(::visit)
             result.set(block(all))
         }
         return result.get()

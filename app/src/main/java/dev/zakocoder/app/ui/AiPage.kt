@@ -228,7 +228,12 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         }
         if (state.interrupted) Text(stringResource(R.string.ai_interrupted), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (state.error.isNotEmpty()) Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        if (!state.active && state.taskDiagnostic.startsWith("task_budget:")) WorkbenchTextButton(onClick = { workbench.ai.continueBudget() }, enabled = !state.historyError) {
+        if (!state.active && state.resumePoint != null && state.questionContinuation == null) {
+            if (state.resumePoint?.uncertain == true) Text(stringResource(R.string.ai_resume_uncertain), style = MaterialTheme.typography.bodySmall)
+            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
+                if (!workbench.ai.resumeInterrupted()) messageActionError = R.string.ai_command_unavailable
+            }, enabled = !state.historyError && !state.restoring) { Text(stringResource(R.string.ai_resume_task)) }
+        } else if (!state.active && state.taskDiagnostic.startsWith("task_budget:")) WorkbenchTextButton(onClick = { workbench.ai.continueBudget() }, enabled = !state.historyError) {
             Text(stringResource(R.string.ai_budget_continue))
         }
         if (state.active) AiRetryStatus(state.retryNotice)
@@ -258,7 +263,14 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                 if (project == null) WorkbenchSecondaryButton(onClick = onProjects) { Text(stringResource(R.string.ai_select_project_first)) }
                 else if (!state.configured) WorkbenchSecondaryButton(onClick = onModels) { Text(stringResource(R.string.ai_models_add_first)) }
             } }
-            itemsIndexed(displayActivity.entries, key = { _, entry -> entry.id }) { index, entry ->
+            itemsIndexed(displayActivity.entries, key = { _, entry -> entry.id }, contentType = { _, entry ->
+                when {
+                    entry.id in displayActivity.tools -> "tool-group"
+                    entry.id in displayActivity.preparation -> "preparation"
+                    entry.toolId != null -> "tool"
+                    else -> entry.role.name
+                }
+            }) { index, entry ->
                 val animateOnMount = remember(entry.id) { entryAnimations.consume(entry.id) }
                 Column(Modifier.fillMaxWidth().testTag("ai-message-${entry.id}").background(if (highlightedEntry == entry.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .35f) else androidx.compose.ui.graphics.Color.Transparent).animateItem(fadeInSpec = if (entry.toolId != null || displayActivity.tools.containsKey(entry.id) || entry.role == AiRole.Assistant) null else androidx.compose.animation.core.tween(180),
                     placementSpec = if (state.active && entry.turn == state.turn) null else androidx.compose.animation.core.tween(220), fadeOutSpec = null)) {
@@ -311,6 +323,12 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                 }
                 if (entry.turn > 0 && displayActivity.entries.getOrNull(index + 1)?.turn != entry.turn) {
+                    AgentTurnSummary(state, entry.turn) { detailPanel = "agents" }
+                    if (entry.turn != state.turn || (!state.active && state.questionContinuation == null)) {
+                        AiVerificationPanel(state, entry.turn,
+                            onLogs = { eventId -> state.projectId?.let { workbench.ai.focusConversationEntry(it, state.conversationId, eventId) } },
+                            onChanges = { detailPanel = "changes" }, onRestore = { checkpoints = true })
+                    }
                     if (entry.turn == state.turn && state.active) {
                         AiConversationProgress(state, onDetails = { planDetails = true })
                     }

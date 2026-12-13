@@ -49,6 +49,69 @@ class AiAgentOptimizationDeviceTest {
             assertEquals(1, loaded.taskUsage.requests)
         }
     }
+    @Test(timeout = 90000) fun deniedOrUnusableDelegationIsAbsentFromTheActualRequest() = runBlocking {
+        for (blocked in listOf(setOf(AiTool.DelegateReadOnly), AiSubagents.tools)) AiDeviceTest.Fixture(context).use { f ->
+            val h = Harness(f); lateinit var ai: AiController
+            main { ai = h.controller(); ai.select("blocked") }; ready(ai)
+            assertTrue(ai.state.value.automaticDelegation)
+            main { ai.setPolicy(AiPolicy(overrides = AiPolicy().overrides + blocked.associateWith { AiPermission.Deny })) }
+            await { !ai.state.value.permissionsSaving }
+            f.enqueue("Simple answer")
+            main { assertTrue(ai.send("Hello")) }; await { !ai.state.value.active }
+            assertEquals(AiPhase.Completed, ai.state.value.phase)
+            assertFalse(f.server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8().contains("delegate_readonly"))
+        }
+    }
+
+    @Test(timeout = 90000) fun indexedSearchAndScopedHistoryReachTheModelWithLivePermissions() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            val h = Harness(f)
+            File(h.project, "src").mkdirs()
+            File(h.project, "src/Hello.kt").writeText("fun indexProof() = 42")
+            File(h.project, "Else.kt").writeText("fun indexProofOther() = 0")
+            f.history.save("index", AiState(projectId = "index", turn = 1, timeline = listOf(AiEntry("old", "Compile Gradle offline", role = AiRole.User, turn = 1))))
+            f.history.save("index", AiState(projectId = "index"))
+            lateinit var ai: AiController
+            main { ai = h.controller(); ai.select("index") }; ready(ai)
+            main { ai.setPolicy(AiPolicy(overrides = AiPolicy().overrides + (AiTool.RecallHistory to AiPermission.Allow))) }
+            await { !ai.state.value.permissionsSaving }
+            f.enqueue(calls = listOf(AiCall("symbols", "search_files", """{"symbols":true,"query":"indexProof","path":"src"}"""),
+                AiCall("recall", "recall_history", """{"query":"打包"}""")))
+            f.enqueue("Done")
+            main { assertTrue(ai.send("Check source and prior conversations")) }; await { !ai.state.value.active }
+            assertEquals(AiPhase.Completed, ai.state.value.phase)
+            val events = ai.state.value.events
+            val indexed = events.single { it.callId == "symbols" }
+            assertEquals(indexed.output, AiToolStatus.Succeeded, indexed.status)
+            assertTrue(indexed.output.contains("indexProof")); assertFalse(indexed.output.contains("indexProofOther"))
+            assertTrue(events.single { it.callId == "recall" }.output.contains("Compile Gradle offline"))
+            f.server.takeRequest(2, TimeUnit.SECONDS)
+            val body = f.server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertTrue(body.contains("indexProof") && body.contains("Compile Gradle offline"))
+        }
+    }
+
+    @Test(timeout = 90000) fun explicitChildModelDoesNotChangeTheParent() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            val h = Harness(f)
+            f.config.updateModelChoices("legacy", listOf("analysis-small"))
+            lateinit var ai: AiController
+            main { ai = h.controller(); ai.select("roles") }; ready(ai)
+            await { !ai.models.state.value.loading }
+            val profile = ai.models.state.value.catalog.active!!
+            val route = AiAgentRoute(profile.id, "analysis-small", AiReasoningEffort.Low, agentRouteEndpoint(profile))
+            f.enqueue(calls = listOf(delegate("planner")))
+            f.enqueue("Two independent tasks")
+            f.enqueue("Plan ready")
+            main { ai.setAgentRoute("planner", route); assertTrue(ai.send("Plan this change")) }
+            await { !ai.state.value.active }
+            val actual = (1..3).map { JSONObject(f.server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).getString("model") }
+            assertEquals(listOf("fixture-model", "analysis-small", "fixture-model"), actual)
+            assertEquals(route, f.history.load("roles").state!!.agentRoutes["planner"])
+            assertEquals("fixture-model", f.config.load().model)
+        }
+    }
+
     @Test(timeout = 90000) fun childReadsActualFilesAndParentReceivesFindingsWithUsageAndHistory() = runBlocking {
         AiDeviceTest.Fixture(context).use { f ->
             val h = Harness(f); File(h.project, "answer.txt").writeText("ACTUAL_CHILD_FILE_EVIDENCE")
@@ -58,7 +121,7 @@ class AiAgentOptimizationDeviceTest {
             f.enqueue(calls = listOf(AiCall("child-read", "read_file", "{\"path\":\"answer.txt\"}")))
             f.enqueue("answer.txt:1 contains ACTUAL_CHILD_FILE_EVIDENCE")
             f.enqueue("Parent checked findings")
-            main { ai.setAutomaticDelegation(true); assertTrue(ai.send("Use scout to inspect the source")) }
+            main { assertTrue(ai.send("Use scout to inspect the source")) }
             await { !ai.state.value.active }
             assertEquals(AiPhase.Completed, ai.state.value.phase)
             assertEquals(0, h.changed.get()); assertEquals(4, ai.state.value.taskUsage.requests)
@@ -71,6 +134,7 @@ class AiAgentOptimizationDeviceTest {
             assertEquals(2, ai.state.value.requests.count { it.agent == "1:scout" })
             val loaded = f.history.load("delegation").state!!
             assertEquals(2, loaded.requests.count { it.agent == "1:scout" })
+            assertTrue(loaded.events.single { it.tool == AiTool.DelegateReadOnly }.preview.contains(context.getString(R.string.ai_child_scout)))
             assertTrue(loaded.events.any { it.callId == "child-read" && it.output.contains("ACTUAL_CHILD_FILE_EVIDENCE") })
         }
     }

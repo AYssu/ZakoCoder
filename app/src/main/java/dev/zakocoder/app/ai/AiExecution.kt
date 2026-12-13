@@ -23,21 +23,25 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
     DeviceShell("device_shell", R.string.ai_device_shell_tool, R.string.ai_device_shell_tool_desc, true),
     AndroidTest("android_test", R.string.ai_screen_test_tool, R.string.ai_screen_test_tool_desc, true),
     Browser("browser", R.string.browser_title, R.string.browser_tool_description, true),
+    RecallHistory("recall_history", R.string.recall_history, R.string.recall_history_desc),
     SearchMemory("search_memory", R.string.memory_search_tool, R.string.memory_search_tool_desc),
+    ReadMemory("read_memory", R.string.memory_read_tool, R.string.memory_read_tool_desc),
     ProposeMemory("propose_memory", R.string.memory_propose_tool, R.string.memory_propose_tool_desc, true),
     UseMcp("use_mcp", R.string.ai_tool_mcp, R.string.ai_tool_mcp_desc, true),
     AskUser("ask_user", R.string.ai_tool_ask_user, R.string.ai_tool_ask_user_desc),
+    AgentControl("agent_control", R.string.ai_agent_control, R.string.ai_agent_control_desc),
+    DelegateWorker("delegate_worker", R.string.ai_worker, R.string.ai_worker_desc, true),
     DelegateReadOnly("delegate_readonly", R.string.ai_tool_delegate, R.string.ai_tool_delegate_desc),
     SetTaskMode("set_task_mode", R.string.ai_tool_task_mode, R.string.ai_tool_task_mode_desc),
     UpdatePlan("update_plan", R.string.ai_tool_plan, R.string.ai_tool_plan_desc);
     companion object { fun named(name: String) = entries.singleOrNull { it.wire == name } }
 }
 enum class AiPermission(val label: Int) { Allow(R.string.ai_permission_allow), Ask(R.string.ai_permission_ask), Deny(R.string.ai_permission_deny) }
-data class AiPolicy(val default: AiPermission = AiPermission.Ask, val overrides: Map<AiTool, AiPermission> = AiTool.entries.filterNot { it.writes || it == AiTool.ReadTerminal || it == AiTool.ReadCommandLog }.associateWith { AiPermission.Allow }, val yolo: Boolean = false, val mode: AiPermissionPreset? = null) {
+data class AiPolicy(val default: AiPermission = AiPermission.Ask, val overrides: Map<AiTool, AiPermission> = AiTool.entries.filterNot { it.writes || it == AiTool.ReadTerminal || it == AiTool.RecallHistory || it == AiTool.ReadCommandLog }.associateWith { AiPermission.Allow }, val yolo: Boolean = false, val mode: AiPermissionPreset? = null) {
     // YOLO is a separately confirmed project choice. It grants app tool execution only;
     // capability packages, target leases and Android system authorization still apply.
-    fun permission(tool: AiTool): AiPermission = if (tool == AiTool.LoadSkill) permission(AiTool.ReadFile) else if (yolo) AiPermission.Allow else overrides[tool] ?: (if (tool == AiTool.EditFile) overrides[AiTool.WriteFile] else null) ?: default
-    fun source(tool: AiTool): Int = if (tool == AiTool.LoadSkill) source(AiTool.ReadFile) else if (yolo) R.string.ai_permission_yolo_rule else if (mode != null && permission(tool) != AiPermission.Deny) R.string.ai_permission_mode_rule else if (tool in overrides) R.string.ai_permission_tool_rule else if (tool == AiTool.EditFile && AiTool.WriteFile in overrides) R.string.ai_edit_inherited_permission else R.string.ai_permission_default_rule
+    fun permission(tool: AiTool): AiPermission = if (tool == AiTool.LoadSkill) permission(AiTool.ReadFile) else if (tool == AiTool.ReadMemory) permission(AiTool.SearchMemory) else if (yolo) AiPermission.Allow else overrides[tool] ?: (if (tool == AiTool.EditFile) overrides[AiTool.WriteFile] else null) ?: default
+    fun source(tool: AiTool): Int = if (tool == AiTool.LoadSkill) source(AiTool.ReadFile) else if (tool == AiTool.ReadMemory) source(AiTool.SearchMemory) else if (yolo) R.string.ai_permission_yolo_rule else if (mode != null && permission(tool) != AiPermission.Deny) R.string.ai_permission_mode_rule else if (tool in overrides) R.string.ai_permission_tool_rule else if (tool == AiTool.EditFile && AiTool.WriteFile in overrides) R.string.ai_edit_inherited_permission else R.string.ai_permission_default_rule
 }
 /** Selected modes apply to a validated individual call; unknown scripts and external actions ask. */
 internal fun AiPolicy.permission(tool: AiTool, risk: AiPermissionRisk): AiPermission {

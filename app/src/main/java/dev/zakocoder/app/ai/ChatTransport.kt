@@ -144,6 +144,9 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
     internal fun withDiagnostics(events: DiagnosticEvents): ChatTransport =
         ChatTransport(client, retryDelay, maxAttempts).also { it.diagnostics = events }
 
+    /** Background aftercare has its own durable retry budget; do not multiply HTTP attempts. */
+    internal fun singleAttempt(): ChatTransport = ChatTransport(client, retryDelay, 1).also { it.diagnostics = diagnostics }
+
     /**
      * Returns the base client when no proxy is configured (never mutating it), or a derived client
      * carrying the HTTP/SOCKS5 proxy. An invalid stored value is rejected by [NetworkProxy.parse];

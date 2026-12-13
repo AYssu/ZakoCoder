@@ -1,6 +1,9 @@
 package dev.zakocoder.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -32,6 +35,7 @@ internal fun ConversationSearchSheet(
     onHit: (projectId: String, conversationId: String, entryId: String) -> Unit,
     onDismiss: () -> Unit,
     revision: Any? = null,
+    semanticSearch: (suspend (String) -> AiConversationSearchResult)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf<AiConversationSearchResult?>(null) }
@@ -39,10 +43,11 @@ internal fun ConversationSearchSheet(
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var request by remember { mutableIntStateOf(0) }
-    val currentSearch by rememberUpdatedState(search)
+    var semantic by rememberSaveable { mutableStateOf(false) }
+    val currentSearch by rememberUpdatedState(if (semantic) semanticSearch ?: search else search)
     val projectNames = remember(projects) { projects.associate { it.id to it.name } }
     val projectIds = remember(projects) { projects.map { it.id } }
-    LaunchedEffect(query, projectIds, revision, retry) {
+    LaunchedEffect(query, projectIds, revision, retry, semantic) {
         val ticket = ++request
         val value = query.trim()
         result = null
@@ -61,8 +66,17 @@ internal fun ConversationSearchSheet(
         subtitle = stringResource(R.string.conversation_search_scope)) {
         WorkbenchTextField(query, { if (it.length <= 200) query = it }, singleLine = true,
             label = stringResource(R.string.conversation_search_query), modifier = Modifier.fillMaxWidth())
+        if (semanticSearch != null) {
+            val label = stringResource(R.string.recall_semantic)
+            val toggle = rememberWorkbenchClickFeedback { semantic = !semantic }
+            Row(Modifier.fillMaxWidth().toggleable(semantic, role = Role.Switch, onValueChange = { toggle() }),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                WorkbenchSwitch(semantic, null, Modifier.clearAndSetSemantics {})
+            }
+        }
         when {
-            query.isBlank() -> Text(stringResource(R.string.conversation_search_hint), style = MaterialTheme.typography.bodySmall,
+            query.isBlank() -> Text(stringResource(if (semantic) R.string.recall_semantic_hint else R.string.conversation_search_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             searching -> {
                 WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())

@@ -39,7 +39,7 @@ internal fun WorkbenchActionMenu(expanded: Boolean, onDismissRequest: () -> Unit
                     icon(Modifier.size(20.dp))
                 }
             },
-            onClick = { pending = item.onClick; onDismissRequest() })
+            onClick = rememberWorkbenchClickFeedback { if (pending == null) { pending = item.onClick; onDismissRequest() } })
     }
     WindowDropdownPopup(entries = listOf(DropdownEntry(entries)), show = expanded,
         onDismiss = onDismissRequest, onDismissFinished = {
@@ -62,4 +62,16 @@ private fun KeepActionMenuIndependentOfIme() {
             if (!alreadySet) window?.clearFlags(flag)
         }
     }
+}
+
+@Composable
+internal fun WorkbenchTurnMenu(turns: List<Int>, selected: Int, expanded: Boolean,
+    setExpanded: (Boolean) -> Unit, select: (Int) -> Unit) {
+    val label = dev.zakocoder.app.R.string.project_validation_turn
+    WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { setExpanded(true) }) {
+        androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(label, selected))
+    }
+    WorkbenchActionMenu(expanded, { setExpanded(false) }, turns.map { turn ->
+        DropdownItem(text = androidx.compose.ui.res.stringResource(label, turn), onClick = { select(turn) })
+    })
 }

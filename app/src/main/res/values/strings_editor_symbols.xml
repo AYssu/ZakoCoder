@@ -1,0 +1,24 @@
+<resources>
+    <string name="editor_symbols">查找符号</string>
+    <string name="editor_symbols_query">文件、类型或函数名</string>
+    <string name="editor_symbols_scope">限定目录（可选），如 src/main</string>
+    <string name="editor_symbols_clear_query">清空符号名</string>
+    <string name="editor_symbols_clear_scope">清空限定目录</string>
+    <string name="editor_symbols_hint">输入名称搜索整个工作区，或只填相对目录浏览其中的源码。搜索以已保存的文件为准。</string>
+    <string name="editor_symbols_loading">正在查找符号…</string>
+    <string name="editor_symbols_failed">无法读取源码，请检查工作区和目录后重试。</string>
+    <string name="editor_symbols_invalid_scope">请输入工作区内可读取的相对目录，不要使用绝对路径或上级目录。</string>
+    <string name="editor_symbols_limited">仅显示部分结果。请缩小目录范围，或在文件内查找文本。</string>
+    <string name="editor_symbols_partial_empty">已索引的范围内没有匹配项，部分内容未能检索。</string>
+    <string name="editor_symbols_empty">没有匹配的符号，试试更短的名称或其他目录。</string>
+    <string name="editor_symbols_count">%1$d 项结果 · 点击跳转到源码</string>
+    <string name="editor_symbols_file">文件</string>
+    <string name="editor_symbols_class">类型定义</string>
+    <string name="editor_symbols_function">函数定义</string>
+    <string name="editor_symbols_call">候选调用</string>
+    <string name="editor_symbols_dependency">依赖</string>
+    <string name="editor_symbols_other">符号</string>
+    <string name="editor_symbols_caller">%1$s → %2$s</string>
+    <string name="editor_symbols_line">第 %1$d 行</string>
+    <string name="editor_symbols_open">打开 %1$s 第 %2$d 行</string>
+</resources>

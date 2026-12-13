@@ -61,28 +61,27 @@ private fun rememberWorkbenchBackMotionState(enabled: Boolean, dialogWindow: Boo
             settling?.cancel()
             settling = scope.launch {
                 if (canAnimateExit) {
-                    // Finish from the exact dragged position, then remove the page only
-                    // after its transparent, off-screen end state has reached a draw frame.
-                    exit.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    // A background save can change the guard during the short exit.
-                    // Do not leave a retained editor transparent and unable to receive input.
-                    if (!canAnimateExit) {
-                        exit.animateTo(0f, tween(120, easing = FastOutSlowInEasing))
-                        progress.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = 650f, visibilityThreshold = .0005f))
-                        exiting.value = false
+                    // A save starting mid-gesture must reverse the exit before the page disappears.
+                    launch {
+                        val animation = requireNotNull(coroutineContext[Job])
+                        exit.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) {
+                            if (!canAnimateExit) animation.cancel()
+                        }
+                    }.join()
+                    if (exit.value == 1f && canAnimateExit) {
+                        withFrameNanos { }
+                        withFrameNanos { }
                     }
-                    view.withWorkbenchClickFeedback { close() }
-                } else {
-                    // A dirty/busy destination can refuse to leave. Restore its surface
-                    // before requesting confirmation instead of briefly exposing its parent.
-                    progress.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 650f, visibilityThreshold = .0005f))
-                    exiting.value = false
-                    view.withWorkbenchClickFeedback { close() }
                 }
+                if (exit.value < 1f || !canAnimateExit) {
+                    // Return position and opacity together, then let the editor ask for confirmation.
+                    kotlinx.coroutines.coroutineScope {
+                        if (exit.value > 0f) launch { exit.animateTo(0f, tween(160, easing = FastOutSlowInEasing)) }
+                        if (progress.value > 0f) progress.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+                    }
+                    exiting.value = false
+                }
+                view.withWorkbenchClickFeedback { close() }
             }
         }
     }

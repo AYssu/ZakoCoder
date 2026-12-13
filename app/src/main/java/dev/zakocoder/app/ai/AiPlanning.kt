@@ -5,8 +5,8 @@ import org.json.JSONArray
 /** A fail-closed allowlist: newly added tools do not silently gain planning access. */
 internal object AiPlanning {
     private val allowed = setOf(AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles, AiTool.LoadSkill,
-        AiTool.ReadCommandLog, AiTool.ListTerminals, AiTool.ReadTerminal, AiTool.DelegateReadOnly,
-        AiTool.AskUser, AiTool.UpdatePlan, AiTool.SearchMemory, AiTool.SetTaskMode, AiTool.EnvironmentStatus)
+        AiTool.ReadCommandLog, AiTool.ListTerminals, AiTool.ReadTerminal, AiTool.DelegateReadOnly, AiTool.AgentControl,
+        AiTool.AskUser, AiTool.UpdatePlan, AiTool.RecallHistory, AiTool.SearchMemory, AiTool.ReadMemory, AiTool.SetTaskMode, AiTool.EnvironmentStatus)
     fun allows(tool: AiTool) = tool in allowed
     fun schemas(schemas: JSONArray, enabled: Boolean): JSONArray {
         if (!enabled) return schemas

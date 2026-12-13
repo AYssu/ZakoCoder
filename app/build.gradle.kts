@@ -33,7 +33,7 @@ val compatibilityVersionCode = providers.gradleProperty("compatibilityVersionCod
 val buildVersionPattern = Regex("(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\\.[1-9][0-9]*)?")
 fun hasSupportedVersionComponents(value: String): Boolean =
     value.substringBefore('-').split('.').all { it.toIntOrNull() != null }
-val baseBuildVersion = providers.gradleProperty("baseVersion").orElse("0.1.11").get().also {
+val baseBuildVersion = providers.gradleProperty("baseVersion").orElse("0.2.0").get().also {
     require(it.matches(buildVersionPattern) && hasSupportedVersionComponents(it)) { "baseVersion must be major.minor.patch with optional -beta.N or -rc.N" }
 }
 // Resolve once per Gradle invocation. CI passes both immutable values to every APK build.
@@ -85,6 +85,17 @@ if (betaRelease) {
     }
 }
 
+// The ignored project-local backup is optional. CI restores its own key and signs
+// distribution builds after assembly. Never let AGP create a new key at the backup path.
+val localSigning = providers.gradleProperty("localSigning").orElse("auto").get().also {
+    require(it in setOf("auto", "android", "actions")) { "localSigning must be auto, android or actions" }
+}
+val actionsKey = rootProject.file(".local/signing/github-actions-debug.keystore")
+val localBuild = !providers.environmentVariable("CI").isPresent && !runtimeVerification
+val useActionsKey = localBuild && (localSigning == "actions" || (localSigning == "auto" && !betaRelease && actionsKey.exists()))
+require(localSigning != "actions" || localBuild) { "Actions signing is only available for local app builds" }
+require(!useActionsKey || actionsKey.isFile) { "Missing local Actions signing backup" }
+
 android {
     namespace = "dev.zakocoder.app"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -121,6 +132,18 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    if (useActionsKey) {
+        // A distinct config avoids auto-provisioning the standard Android Debug key.
+        val debugDefaults = signingConfigs.getByName("debug")
+        val shared = signingConfigs.create("localActions") {
+            storeFile = actionsKey
+            storePassword = debugDefaults.storePassword
+            keyAlias = debugDefaults.keyAlias
+            keyPassword = debugDefaults.keyPassword
+        }
+        buildTypes.getByName("debug").signingConfig = shared
+        buildTypes.getByName("release").signingConfig = shared
     }
     buildTypes {
         release {

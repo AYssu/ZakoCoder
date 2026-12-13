@@ -121,11 +121,23 @@ class ModelBackPreviewDeviceTest {
         instrumentation.waitForIdleSync()
     }
     private fun settle() { Thread.sleep(650); instrumentation.waitForIdleSync() }
-    private fun progress(scenario: ActivityScenario<MainActivity>) {
+    private fun progress(scenario: ActivityScenario<MainActivity>, marker: String) {
+        val resting = bounds(marker).left
         scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 600f, 0f, BackEventCompat.EDGE_LEFT)) }
         Thread.sleep(80)
         scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(0f, 600f, .75f, BackEventCompat.EDGE_LEFT)) }
-        Thread.sleep(140)
+        // A busy emulator can still be presenting the pre-gesture frame after a fixed delay.
+        // Wait for real movement beyond the parent sample area, then for a drawn frame.
+        await("Back gesture did not reveal the parent behind $marker") {
+            bounds(marker).left - resting > base.resources.displayMetrics.widthPixels * .36f
+        }
+        val frame = java.util.concurrent.CountDownLatch(1)
+        scenario.onActivity { activity ->
+            val view = activity.window.decorView
+            view.viewTreeObserver.registerFrameCommitCallback { frame.countDown() }
+            view.invalidate()
+        }
+        assertTrue("Missing frame during Back gesture", frame.await(5, java.util.concurrent.TimeUnit.SECONDS))
     }
     private fun cancel(scenario: ActivityScenario<MainActivity>) {
         scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
@@ -271,7 +283,7 @@ class ModelBackPreviewDeviceTest {
                 await("Editor ready") { shown(R.string.ai_models_edit_title) }
                 settle()
                 val resting = bounds(base.getString(R.string.ai_models_edit_title)).left
-                progress(scenario)
+                progress(scenario, base.getString(R.string.ai_models_edit_title))
                 assertTrue("Editor must move during gesture", bounds(base.getString(R.string.ai_models_edit_title)).left > resting + 12f)
                 capture(dark, "edit-return-progress").let { actual ->
                     try { assertRealParent(reference, actual, marker) } finally { actual.recycle() }
@@ -279,7 +291,7 @@ class ModelBackPreviewDeviceTest {
                 cancel(scenario)
                 assertTrue(shown(R.string.ai_models_edit_title))
                 assertEquals(resting, bounds(base.getString(R.string.ai_models_edit_title)).left, 1.5f)
-                progress(scenario)
+                progress(scenario, base.getString(R.string.ai_models_edit_title))
                 commit(scenario)
                 await("Editor commit returns to model list") { shown(profileName) && !shown(R.string.ai_models_edit_title) }
                 capture(dark, "edit-return-completed").recycle()
@@ -304,7 +316,7 @@ class ModelBackPreviewDeviceTest {
                     assertTrue(name.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(draft)) == true)
                 }
                 settle()
-                progress(scenario)
+                progress(scenario, base.getString(R.string.ai_models_add))
                 capture(dark, "add-return-progress").let { actual ->
                     try { assertRealParent(reference, actual, marker) } finally { actual.recycle() }
                 }
@@ -314,7 +326,7 @@ class ModelBackPreviewDeviceTest {
                 } })
                 assertDraft()
                 assertFalse(shown(R.string.ai_models_discard_title))
-                progress(scenario)
+                progress(scenario, base.getString(R.string.ai_models_add))
                 commit(scenario)
                 await("Dirty editor requires discard confirmation") { shown(R.string.ai_models_discard_title) }
                 click(R.string.ai_models_keep_editing)
@@ -339,13 +351,13 @@ class ModelBackPreviewDeviceTest {
             val reference = capture(dark, "settings-before-models")
             try {
                 openModels()
-                progress(scenario)
+                progress(scenario, profileName)
                 capture(dark, "list-return-progress").let { actual ->
                     try { assertRealParent(reference, actual, marker) } finally { actual.recycle() }
                 }
                 cancel(scenario)
                 assertTrue("Cancelled return keeps model list", shown(profileName))
-                progress(scenario)
+                progress(scenario, profileName)
                 commit(scenario)
                 await("List returns to settings, not assistant/drawer") { shown(R.string.settings_device_hint) && !shown(R.string.ai_models_add) }
                 assertEquals(marker.top, bounds(base.getString(R.string.ai_settings)).top, 1f)

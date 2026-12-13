@@ -2,7 +2,7 @@
 
 仓库提供两个手动入口：**Build Debug APK** 保留开发测试包下载；**Publish Release** 用于维护者确认后的签名正式版或预发布。发布入口使用不可调试的 Release 构建及 R8，Debug 入口保留可调试构建，默认沿用仓库现有 CI Debug 证书，可选配置自己的签名；默认方式不是独立的长期正式发布密钥。无后缀的正式版设为 Latest，Beta／RC 必须标记为 **Pre-release**，不设为 Latest。常规提交和 PR 不自动发布。
 
-当前默认基础版本为 `0.1.11`，实际发布状态、完整版本号与附件以 GitHub Releases 为准。运行时源码与许可证、Release 构建、最终签名和设备检查分别记录，已有兼容性限制继续保留。
+当前默认基础版本为 `0.2.0`，实际发布状态、完整版本号与附件以 GitHub Releases 为准。运行时源码与许可证、Release 构建、最终签名和设备检查分别记录，已有兼容性限制继续保留。
 
 ## 首个正式版的发布决定
 
@@ -16,7 +16,7 @@
 
 RC 是准备转正式版的候选版本，必须标记 Pre-release，不设为 Latest。本阶段原则上不新增功能，主要进行问题修复、设备和工程适配、性能与交互优化，以及最终签名包的安装、升级和数据保留验收。有变更则递增 RC 序号与 versionCode，不覆盖既有标签和附件；验收通过后再决定正式版，不按时间自动转正。
 
-发布入口填写基础版本 `MAJOR.MINOR.PATCH`、`MAJOR.MINOR.PATCH-beta.N` 或 `MAJOR.MINOR.PATCH-rc.N`，默认 `0.1.11`。工作流在 patch 后直接拼接北京时间 `MMddHH`，再保留预发布后缀，例如 11 月 12 日 16 时生成 `0.1.2111216`、`0.1.2111216-beta.1` 或 `0.1.2111216-rc.1`；沿用既有 `betaRelease/betaVersion/betaVersionCode` 构建参数名以保持兼容。根据版本后缀决定正式版或预发布，构建与制品门槛均检查实际版本。RC 使用现有签名选择规则，不自动生成或更换证书；沿用 CI Debug 证书时仍须明确标注，正式发布前明确签名选择与升级限制。
+发布入口填写基础版本 `MAJOR.MINOR.PATCH`、`MAJOR.MINOR.PATCH-beta.N` 或 `MAJOR.MINOR.PATCH-rc.N`，默认 `0.2.0`。工作流在 patch 后直接拼接北京时间 `MMddHH`，再保留预发布后缀，例如 11 月 12 日 16 时生成 `0.1.2111216`、`0.1.2111216-beta.1` 或 `0.1.2111216-rc.1`；沿用既有 `betaRelease/betaVersion/betaVersionCode` 构建参数名以保持兼容。根据版本后缀决定正式版或预发布，构建与制品门槛均检查实际版本。RC 使用现有签名选择规则，不自动生成或更换证书；沿用 CI Debug 证书时仍须明确标注，正式发布前明确签名选择与升级限制。
 
 RC 需重点反馈：首次安装和覆盖升级后的项目/会话/草稿保留，环境安装与终端服务，AI 长任务/取消/恢复，文件审阅与恢复，Git 和按需 LSP，以及后台权限和不同厂商适配。缺陷通过 Issues 模板反馈，附版本、机型、复现和脱敏日志，不发送密钥或私人源码。
 
@@ -24,7 +24,7 @@ RC 需重点反馈：首次安装和覆盖升级后的项目/会话/草稿保留
 
 1. 选择已完成审查和相关 CI 的提交，核对 [CHANGELOG](../CHANGELOG.md)、[Beta 测试说明](BETA_TESTING.md)及[兼容性结果](ANDROID_COMPATIBILITY_RESULTS.md)。
 2. 确认已有 Actions Secret `ZAKOCODER_DEBUG_KEYSTORE_BASE64` 可用。默认沿用它签署发布包，无需新增 Secret；也可完整配置下方可选签名。所选密钥缺失或无效时失败，不临时生成替代密钥。
-3. 在 `main` 上打开 **Actions → Publish Release → Run workflow**：`version` 填基础版本（例如 `0.1.11`），工作流自动拼接构建时间；`version_code` 留空自动生成，也可显式填写大于历史全部发布版本的值；`target_ref` 为 `main` 或其祖先的完整提交 SHA。只有来自 `main` 的可信工作流可发布；历史 SHA 还必须保持 `.github/workflows/` 树与当前 `main` 完全一致，才允许自动创建标签。已有标签或 Release 会被拒绝，不覆盖历史附件。
+3. 在 `main` 上打开 **Actions → Publish Release → Run workflow**：`version` 填基础版本（例如 `0.2.0`），工作流自动拼接构建时间；`version_code` 留空自动生成，也可显式填写大于历史全部发布版本的值；`target_ref` 为 `main` 或其祖先的完整提交 SHA。只有来自 `main` 的可信工作流可发布；历史 SHA 还必须保持 `.github/workflows/` 树与当前 `main` 完全一致，才允许自动创建标签。已有标签或 Release 会被拒绝，不覆盖历史附件。
 4. 工作流校验仓库、执行 Release 构建及相关检查，先生成未签名 APK，再使用所选密钥签名。QA 通过后创建草稿 Release，上传并逐项下载回读校验 SHA-256，最后按版本后缀发布：正式版标为 Latest，Beta／RC 设为预发布且不标为 Latest。
 5. 工作流完成签名 R8 QA 的设备检查和制品一致性校验后，下载实际发布的 APK 与摘要复核。发布页面列出实际通过项、已知限制和未验证项，不能把 Debug 矩阵或 x86 QA 写成公开 ARM64 APK 真机验收。
 
@@ -43,13 +43,19 @@ CI 仍强制从源码重建两种 ABI 的 PRoot / loader 并比对锁定摘要�
 
 本地可指定 `-PdistributionEdition=lite|full`（默认 Lite）与 `-PcompatibilityAbis=arm64-v8a|x86_64`，保留 `:app:assembleDebug` / `:app:assembleRelease` 任务名。Full 构建首次需要获取校验后的 Ubuntu 包；离线缓存存在时复用。构建参数为 `-PbetaRelease=true -PbetaVersion=<解析后的完整版本> -PbetaVersionCode=<本次递增编号>`，未签名输出为后续签名的输入；不在 Gradle 中保存密钥。完整步骤以 [publish-beta.yml](../.github/workflows/publish-beta.yml) 和 `app/build.gradle.kts` 为准。
 
+### 本地覆盖安装
+
+维护机在忽略目录 `.local/signing/github-actions-debug.keystore` 已有同一份 CI Debug 签名备份时，普通 `:app:assembleDebug` 自动使用它。没有备份时沿用 Android 本机 Debug 签名。`-PlocalSigning=actions` 要求备份可用，缺失或无效直接报错；`-PlocalSigning=android` 用于继续覆盖原先使用本机 Android Debug 签名的安装。运行时验收包和 CI 不自动使用本地备份。
+
+本地 Release 使用上面的显式版本参数并加 `-PlocalSigning=actions` 可直接生成同证书的 `app-release.apk`；未传该选项时仍生成未签名 APK，交给签名脚本。GitHub 发布流程保持单独签名。不要将签名文件加入版本库。换机器或正式版更换证书后，使用 `apksigner verify --print-certs` 对比实际 APK 的证书 SHA-256，并核对包名与 versionCode；旧签名不会因修改构建参数自动迁移。
+
 ### 发布签名
 
 默认只需要已有的 `ZAKOCODER_DEBUG_KEYSTORE_BASE64`，内容为 CI 专用 Debug keystore 的 Base64；使用 `androiddebugkey` 别名和 Android 默认 Debug 口令。发布包的构建类型仍是 **Release + R8，`debuggable=false`**。默认复用 Debug 证书时，公开构建记录必须明确说明，不将其描述为正式长期签名。
 
 可选签名有两个入口：
 
-- **本地**：预留忽略路径 `.local/signing/release.jks`，也可用 `ZAKOCODER_RELEASE_KEYSTORE` 指定路径；由 `scripts/sign_beta_apk.py` 的 `--apk`、`--output`、`--apksigner`、`--zipalign` 传入文件与工具。密钥不存在时使用默认 Debug 签名；指定密钥存在时，必须同时提供 `ZAKOCODER_RELEASE_STORE_PASSWORD`、`ZAKOCODER_RELEASE_KEY_ALIAS`、`ZAKOCODER_RELEASE_KEY_PASSWORD`。配置不全或签名失败直接报错，不静默回退。
+- **本地**：预留忽略路径 `.local/signing/release.jks`，也可用 `ZAKOCODER_RELEASE_KEYSTORE` 指定路径；由 `scripts/sign_beta_apk.py` 的 `--apk`、`--output`、`--apksigner`、`--zipalign` 传入文件与工具。未配置自定义签名时优先使用上述 Actions 备份，其次使用本机已有 Debug 签名；指定密钥存在时，必须同时提供 `ZAKOCODER_RELEASE_STORE_PASSWORD`、`ZAKOCODER_RELEASE_KEY_ALIAS`、`ZAKOCODER_RELEASE_KEY_PASSWORD`。配置不全或签名失败直接报错，不静默回退。
 - **CI**：可选完整配置 `ZAKOCODER_RELEASE_KEYSTORE_BASE64`、`ZAKOCODER_RELEASE_STORE_PASSWORD`、`ZAKOCODER_RELEASE_KEY_ALIAS`、`ZAKOCODER_RELEASE_KEY_PASSWORD` 四个 Secrets，整组存在时优先使用；均未配置则沿用已有 Debug Secret，部分配置必须报错，避免意外换签名。
 
 CI 签名材料只在 Secrets 和临时 runner 中使用，不写入聊天、Issue、PR、源码、缓存或制品。工作流校验最终证书，公开证书 SHA-256，并在结束时删除 keystore。CI Debug 密钥仍需保留仓库外备份；更换 Secret 会改变后续签名，Secret 本身不是备份。
@@ -108,7 +114,7 @@ CI 的每次候选会生成自己的截图及绑定制品摘要的报告；本�
 
 ## 构建版本规则
 
-Debug 和 Release 的 Action 均接受基础 `version`，默认 `0.1.11`，每轮只解析一次版本，四种主 APK 共用版本身份。Debug 额外添加 `-dev`，如 `0.1.2111216-dev`。Debug 始终保留 `-dev` 标记，需要发布 Beta／RC 时使用发布入口。
+Debug 和 Release 的 Action 均接受基础 `version`，默认 `0.2.0`，每轮只解析一次版本，四种主 APK 共用版本身份。Debug 额外添加 `-dev`，如 `0.1.2111216-dev`。Debug 始终保留 `-dev` 标记，需要发布 Beta／RC 时使用发布入口。
 
 `versionCode` 默认取自 2020-01-01 00:00:00 UTC 起的完整秒数，与展示的 `MMddHH` 分开，跨年仍递增，且校验不超过 Android 的 2,100,000,000 上限。同一秒发起的构建可能共用 code；同一小时、同一基础版本生成的展示名称相同，正式发布会拒绝已存在的标签，需等下一小时或调整基础版本。版本时间属于构建开始时刻，不是完成时刻。拼接后的 patch 按数字规范去掉前导零，例如基础 `0.2.0` 在上述时刻生成 `0.2.111216`。自定义 code 过大可能阻止以后自动版本覆盖，非必要请留空。应用内更新优先比较发布记录的 versionCode，安装前仍校验实际 APK 版本、摘要和证书。
 

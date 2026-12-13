@@ -165,7 +165,7 @@ class AiComposerUsageUiDeviceTest {
                             })
                         }
                         assertFalse(has("部分请求未提供用量或已超出保留范围"))
-                        capture(dark, "active-streaming")
+                        capture(dark, "active-streaming", streaming = true)
                         assertTrue("Streaming evidence must be captured before completion", wb.ai.state.value.active)
                         assertEquals("Wire completion remains gated during capture", 1L, writerFinished.count)
                         withContext(Dispatchers.Main) { wb.ai.stop() }
@@ -239,8 +239,11 @@ class AiComposerUsageUiDeviceTest {
             }
         }
     }
-    private suspend fun capture(dark: Boolean, name: String) {
-        delay(600); instrumentation.waitForIdleSync()
+    private suspend fun capture(dark: Boolean, name: String, streaming: Boolean = false) {
+        delay(600)
+        // The stop spinner continuously schedules frames. During a live response the queue may
+        // only become idle once the request times out. The caller already awaited text and Stop.
+        if (!streaming) instrumentation.waitForIdleSync()
         val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         try {
             val target = File(context.cacheDir, "ui-review/composer-usage/${if (dark) "night" else "day"}-$name.png")

@@ -233,7 +233,8 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         screenTestDescription = { _ -> context.getString(R.string.device_virtual_target) },
         finishScreenTestTask = { id, lease -> screenTests.finishTask(id, lease) }, stopScreenTest = { screenTests.stop() },
         shareScreenTestImages = { id -> screenTests.state.value.let { it.projectId == id && it.shareScreenshots } }, proxy = { settingsRepository.proxyForRuntime() },
-        canStartTask = { !mutable.value.loading && !mutable.value.busy && !git.state.value.busy && !projectTasksActive() })
+        canStartTask = { !mutable.value.loading && !mutable.value.busy && !git.state.value.busy && !projectTasksActive() },
+        memoryWorkspace = { id -> mutable.value.projects.firstOrNull { it.id == id && !it.general }?.id })
     val floating = dev.zakocoder.app.floating.FloatingConversation(context, { releaseService() }) { controller ->
         dev.zakocoder.app.ui.FloatingConversationPanel(this, controller)
     }

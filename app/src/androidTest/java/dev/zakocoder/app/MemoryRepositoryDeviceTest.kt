@@ -53,13 +53,13 @@ class MemoryRepositoryDeviceTest {
         restored.load().join()
         assertEquals(1, restored.state.value.proposals.size)
         restored.acceptProposal(restored.state.value.proposals.single().id).join()
-        assertEquals(1, restored.contextFor("构建").relevant.size)
+        assertEquals(1, restored.contextFor("构建").directory.size)
     }
 
     @Test fun corruptAndUnsupportedStoresRemainByteForByteUnchanged() = runBlocking {
         directory.mkdirs()
         val file = File(directory, "v1.json")
-        listOf("{broken", "{\"version\":2,\"entries\":[]}", "{\"version\":1,\"entries\":[{}]}").forEach { input ->
+        listOf("{broken", "{\"version\":99,\"entries\":[]}", "{\"version\":1,\"entries\":[{}]}").forEach { input ->
             file.writeText(input)
             val before = file.readBytes()
             try { repository.change { emptyList() }; fail("Expected damaged store to reject writes") }
@@ -81,12 +81,12 @@ class MemoryRepositoryDeviceTest {
         repository.change { (0 until MemoryPolicy.MAX_ENTRIES).map {
             AgentMemory("item-$it", "Title $it", "Content", "user", 1, 1)
         } }
-        val before = File(directory, "v1.json").readBytes()
+        val before = File(directory, "v2.json").readBytes()
         try {
             repository.change { it + AgentMemory("overflow", "Overflow", "Content", "user", 1, 1) }
             fail("Expected capacity rejection")
         } catch (failure: MemoryStorageException) { assertEquals(MemoryFailure.Capacity, failure.failure) }
-        assertArrayEquals(before, File(directory, "v1.json").readBytes())
+        assertArrayEquals(before, File(directory, "v2.json").readBytes())
     }
 
     @Test fun querySurvivesSuspendedReloadAndOnlyLatestDebouncedResultsPublish() = runBlocking {
@@ -119,6 +119,131 @@ class MemoryRepositoryDeviceTest {
             delay(200)
             assertEquals(listOf("Kotlin"), controller.state.value.visible.map { it.title })
         } finally { release.countDown(); holdingWrite.join() }
+    }
+
+    @Test fun legacyMigrationPreservesBytesAndCarriesConfirmedAndPendingData() = runBlocking {
+        directory.mkdirs()
+        val old = File(directory, "v1.json")
+        val raw = """{"version":1,"entries":[{"id":"old","title":"语言","content":"中文","source":"user","createdAt":1,"updatedAt":1,"enabled":true,"core":true,"pending":false}]}"""
+        old.writeText(raw)
+        val entries = repository.load()
+        assertEquals("old", entries.single().id)
+        assertEquals(MemoryCategory.Preference, entries.single().category)
+        assertEquals(raw, old.readText())
+        assertTrue(File(directory, "v2.json").exists())
+        val controller = MemoryController(repository, scope)
+        controller.setAutomaticEnabled(true).join()
+        assertEquals(raw, old.readText())
+        assertTrue(MemoryRepository(directory).loadStore().settings.automaticEnabled)
+    }
+
+    @Test fun v2CorruptionDoesNotFallBackToOlderDataOrOverwriteEitherFile() = runBlocking {
+        directory.mkdirs()
+        File(directory, "v1.json").writeText("{\"version\":1,\"entries\":[]}")
+        repository.load()
+        val current = File(directory, "v2.json")
+        current.writeText("{broken")
+        val old = File(directory, "v1.json").readBytes()
+        try { repository.change { emptyList() }; fail("Must not overwrite corrupt v2") }
+        catch (failure: MemoryStorageException) { assertEquals(MemoryFailure.Corrupt, failure.failure) }
+        assertEquals("{broken", current.readText())
+        assertArrayEquals(old, File(directory, "v1.json").readBytes())
+    }
+
+    @Test fun updateProposalChecksBaselineAndUsageSettingsSurviveRestart() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.add("工具", "使用 npm").join()
+        val old = repository.load().single()
+        controller.proposeChange("update", "工具", "使用 pnpm", "task-1", old.id, expectedVersion = old.version).join()
+        controller.update(old.id, "工具", "使用 yarn", false).join()
+        val proposal = controller.state.value.proposals.single()
+        assertTrue(proposal.conflict)
+        controller.acceptProposal(proposal.id).join()
+        assertEquals("使用 yarn", repository.load().first { !it.pending }.content)
+        controller.recordUse(listOf(old.id), "conversation", "task-1", null).join()
+        controller.recordUse(listOf(old.id), "conversation", "task-1", null).join()
+        controller.setAutomaticEnabled(true).join()
+        val persisted = MemoryRepository(directory).loadStore()
+        assertEquals(1, persisted.uses.size)
+        assertTrue(persisted.settings.automaticEnabled)
+        assertFalse(persisted.settings.autoApply)
+    }
+
+    @Test fun optInAutoApplyDoesNotDeleteOrModifyCoreAndReplaysAreDeduplicated() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.setAutoApply(true).join()
+        controller.proposeChange("create", "偏好", "回答简洁", "task-auto").join()
+        val item = repository.load().single()
+        assertFalse(item.pending)
+        controller.proposeChange("create", "偏好", "回答简洁", "task-auto").join()
+        assertEquals(1, repository.load().size)
+        controller.proposeChange("delete", item.title, item.content, "task-delete", item.id, expectedVersion = item.version).join()
+        assertEquals(1, controller.state.value.proposals.size)
+        assertEquals(1, repository.load().count { !it.pending })
+    }
+
+    @Test fun legacyUpdateSignatureKeepsScopeWhileExplicitNullMovesToGlobal() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.add("工程约定", "使用 Java 21", category = MemoryCategory.Project, workspaceId = "project-a").join()
+        val id = repository.load().single().id
+        controller.update(id, "工程约定", "使用 Java 25", false).join()
+        assertEquals("project-a", repository.load().single().workspaceId)
+        controller.update(id, "工程约定", "使用 Java 25", false, workspaceId = null).join()
+        assertNull(repository.load().single().workspaceId)
+    }
+
+    @Test fun acceptedDeleteCanBeReplayedAfterTargetDisappeared() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.add("旧约定", "使用旧工具").join()
+        val item = repository.load().single()
+        controller.proposeChange("delete", item.title, item.content, "task-replay", item.id, expectedVersion = item.version).join()
+        controller.acceptProposal(controller.state.value.proposals.single().id).join()
+        assertTrue(repository.load().isEmpty())
+        controller.proposeChange("delete", item.title, item.content, "task-replay", item.id, expectedVersion = item.version).join()
+        assertNull(controller.state.value.error)
+        assertTrue(repository.load().isEmpty())
+    }
+
+    @Test fun updateProposalWithoutOptionalFieldsKeepsCategoryAndAliases() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.add("工程", "使用 npm", category = MemoryCategory.Project, aliases = listOf("包管理器")).join()
+        val original = repository.load().single()
+        controller.proposeChange("update", "工程", "使用 pnpm", "task-update", original.id, expectedVersion = original.version).join()
+        val proposal = controller.state.value.proposals.single()
+        assertEquals(MemoryCategory.Project, proposal.category)
+        assertEquals(listOf("包管理器"), proposal.aliases)
+        controller.acceptProposal(proposal.id).join()
+        assertEquals(listOf("包管理器"), repository.load().single().aliases)
+    }
+
+    @Test fun askModeCannotUseAutoApplyAndProposalEvidenceSurvivesAcceptance() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.setAutoApply(true).join()
+        controller.proposeChange("create", "偏好", "先检查后修改", "task-ask", allowAutomaticApply = false,
+            evidence = "请先检查后修改", rationale = "用户明确要求").join()
+        val pending = controller.state.value.proposals.single()
+        assertEquals("请先检查后修改", pending.evidence)
+        assertTrue(controller.contextFor("修改").entries.isEmpty())
+        controller.acceptProposal(pending.id).join()
+        val stored = MemoryRepository(directory).load().single()
+        assertFalse(stored.pending)
+        assertEquals("请先检查后修改", stored.evidence)
+        assertEquals("用户明确要求", stored.rationale)
+    }
+
+    @Test fun pendingSearchPublishesOnlyLatestQueryAlongsideConfirmedSearch() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.add("Kotlin", "Kotlin confirmed").join()
+        controller.propose("Kotlin proposal", "Kotlin pending", "search-test").join()
+        controller.propose("Rust proposal", "Rust pending", "search-test").join()
+        controller.search("Rust")
+        controller.search("Kotlin")
+        withTimeout(10_000) { while (controller.state.value.searching) delay(10) }
+        assertEquals(listOf("Kotlin"), controller.state.value.visible.map { it.title })
+        assertEquals(listOf("Kotlin proposal"), controller.state.value.pendingVisible.map { it.title })
+        delay(150)
+        assertEquals("Kotlin", controller.state.value.query)
+        assertEquals(listOf("Kotlin proposal"), controller.state.value.pendingVisible.map { it.title })
     }
 
 }

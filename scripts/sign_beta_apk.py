@@ -21,13 +21,18 @@ def signing_configuration(environ, root=ROOT, home=None):
     custom = Path(explicit).expanduser() if explicit else root / '.local/signing/release.jks'
     if not custom.is_absolute():
         custom = root / custom
-    if explicit or custom.exists():
+    names = ['STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
+    if explicit or custom.exists() or any(environ.get(PREFIX + name) for name in names):
         if not custom.is_file():
             raise ValueError('Configured release keystore does not exist')
-        names = ['STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
         if not all(environ.get(PREFIX + name) for name in names):
             raise ValueError('Release key requires ZAKOCODER_RELEASE_STORE_PASSWORD, ZAKOCODER_RELEASE_KEY_ALIAS and ZAKOCODER_RELEASE_KEY_PASSWORD')
         return custom, environ[PREFIX + 'KEY_ALIAS'], environ[PREFIX + 'STORE_PASSWORD'], environ[PREFIX + 'KEY_PASSWORD'], 'release'
+    actions = root / '.local/signing/github-actions-debug.keystore'
+    if actions.exists():
+        if not actions.is_file():
+            raise ValueError('Invalid Actions signing backup')
+        return actions, 'androiddebugkey', 'android', 'android', 'debug-reused-for-beta'
     debug = Path(home or Path.home()) / '.android/debug.keystore'
     if not debug.is_file():
         raise ValueError('No custom or existing Debug keystore; build Debug first or configure a release key')

@@ -56,7 +56,7 @@ internal fun AiModelProbeProgressContent(state: AiModelsState) {
             var expanded by remember(progress.startedAt) { mutableStateOf(false) }
             if (failed || response.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (failed) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                if (failed) WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(if (expanded) R.string.ai_probe_hide_response else R.string.ai_probe_show_response))
                 } else Text(stringResource(R.string.ai_probe_response), style = MaterialTheme.typography.labelMedium)
                 if (!failed || expanded) {

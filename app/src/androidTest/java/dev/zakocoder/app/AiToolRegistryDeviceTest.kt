@@ -16,7 +16,7 @@ class AiToolRegistryDeviceTest {
         for (screen in listOf(false, true)) for (skills in listOf(false, true)) for (delegation in listOf(false, true)) for (browser in listOf(false, true)) {
             val schema = AiController.schemas(screen, skills, delegation, browser)
             val names = (0 until schema.length()).map { schema.getJSONObject(it).getJSONObject("function").getString("name") }
-            val expected = AiTool.entries.filter { (screen || it != AiTool.AndroidTest) && (skills || it != AiTool.LoadSkill) && (delegation || it != AiTool.DelegateReadOnly) && (browser || it != AiTool.Browser) && it != AiTool.DeviceShell }.map { it.wire }
+            val expected = AiTool.entries.filter { (screen || it != AiTool.AndroidTest) && (skills || it != AiTool.LoadSkill) && (delegation || it !in setOf(AiTool.DelegateReadOnly, AiTool.DelegateWorker, AiTool.AgentControl)) && (browser || it != AiTool.Browser) && it != AiTool.DeviceShell }.map { it.wire }
             assertEquals(expected.toSet(), names.toSet())
             assertEquals(expected.size, names.size)
             repeat(schema.length()) { index ->

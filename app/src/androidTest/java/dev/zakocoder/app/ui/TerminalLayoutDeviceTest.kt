@@ -542,6 +542,7 @@ class TerminalLayoutDeviceTest {
                         main { !confirmationWindow.isAttachedToWindow }
                     }
                     assertEquals(originalPolicy, host.ai.state.value.policy)
+                    val permissionWindow = modalWindow(R.string.ai_permission_preset_normal_desc)
                     click(R.string.ai_permission_preset_elevated)
                     await("auto mode requires confirmation") { nodes { all -> all.any { matches(it, R.string.ai_auto_allow_title) } } }
                     click(R.string.ai_auto_allow_confirm)
@@ -550,6 +551,8 @@ class TerminalLayoutDeviceTest {
                             dev.zakocoder.app.ai.AiPermissionPresets.matching(host.ai.state.value.policy) == dev.zakocoder.app.ai.AiPermissionPreset.Elevated &&
                             nodes { all -> all.none { it.config.getOrNull(SemanticsProperties.TestTag) == "ai-permission-popover" } }
                     }
+                    // The fading UI already hides accessibility actions. Wait for its window, too.
+                    await("permission window detached before reopening") { main { !permissionWindow.isAttachedToWindow } }
                     click(R.string.ai_permission_preset_elevated)
                     await("permission popover reopens") { nodes { all -> all.any { it.config.getOrNull(SemanticsProperties.TestTag) == "ai-permission-popover" } } }
                     click(R.string.ai_permission_preset_readonly)
