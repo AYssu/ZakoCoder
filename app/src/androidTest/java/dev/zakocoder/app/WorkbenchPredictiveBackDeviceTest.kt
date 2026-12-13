@@ -334,17 +334,25 @@ class WorkbenchPredictiveBackDeviceTest {
                     }
                 }
             } }
+            fun awaitMotion(label: String, condition: () -> Boolean) {
+                val deadline = SystemClock.uptimeMillis() + 3000
+                while (!condition()) {
+                    check(SystemClock.uptimeMillis() < deadline) { label }
+                    Thread.sleep(10)
+                }
+            }
+            awaitMotion("Page must be composed before sending Back") { motion.get() != null }
             instrumentation.waitForIdleSync()
             scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 600f, 0f, BackEventCompat.EDGE_LEFT)) }
-            Thread.sleep(60)
             scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(0f, 600f, .6f, BackEventCompat.EDGE_LEFT)) }
-            Thread.sleep(80)
+            awaitMotion("The gesture reached the guarded page") { motion.get().progress.value > .5f }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             if (becomesBusyDuringExit) {
-                Thread.sleep(60)
+                awaitMotion("Exit animation started") { motion.get().exitProgress.value > 0f }
                 scenario.onActivity { allowExit.value = false }
             }
-            Thread.sleep(650)
+            awaitMotion("The guarded page requests confirmation") { requested.get() > 0 }
+            instrumentation.waitForIdleSync()
             assertEquals("Only one confirmation request", 1, requested.get())
             assertEquals("Dirty surface must be restored before opening confirmation", 0f, requireNotNull(progressAtRequest.get()), .0005f)
             assertEquals("Guarded destination never plays an outgoing fade", 0f, motion.get().exitProgress.value, .0005f)

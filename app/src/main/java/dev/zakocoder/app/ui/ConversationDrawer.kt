@@ -1,6 +1,9 @@
 package dev.zakocoder.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -113,7 +116,7 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
             dismissButton = { WorkbenchDialogButton(enabled = !moveBusy, onClick = { moving = null }) { Text(stringResource(R.string.cancel)) } })
     }
     Column(Modifier.fillMaxSize()) {
-        WorkbenchTextButton(onClick = {
+        WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
             creating = true
             scope.launch { try {
                 workbench.generalConversationProject()?.let { onOpen(it, null) } ?: run { deleteFailed = true }
@@ -155,13 +158,14 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
                     finally { loading = false }
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    val angle by animateFloatAsState(if (open) 90f else 0f, tween(180), label = "workspace-chevron")
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                        .clickable { expanded = if (open) expanded - project.id else expanded + project.id }
+                        .clickable(onClick = rememberWorkbenchClickFeedback { expanded = if (open) expanded - project.id else expanded + project.id })
                         .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         WorkbenchIcon(Glyph.Projects, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(8.dp))
                         Text(project.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                        WorkbenchIcon(if (open) Glyph.ChevronDown else Glyph.Next, modifier = Modifier.size(16.dp),
+                        WorkbenchIcon(Glyph.Next, modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = angle },
                             description = stringResource(if (open) R.string.drawer_collapse_workspace else R.string.drawer_expand_workspace))
                     }
                     AnimatedVisibility(open) {
@@ -190,10 +194,10 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
                                             maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, lineHeight = 18.sp,
                                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    WorkbenchTextButton(onClick = { onOpen(project.id, null) }, enabled = canCreate,
+                                    WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { onOpen(project.id, null) }, enabled = canCreate,
                                         modifier = Modifier.padding(start = 28.dp).heightIn(min = 48.dp)) {
                                         WorkbenchIcon(Glyph.Add, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(8.dp))
-                                        Text(stringResource(R.string.drawer_new_conversation), fontSize = 12.sp)
+                                        Text(stringResource(if (project.general) R.string.drawer_new_conversation else R.string.drawer_new_in_workspace), fontSize = 12.sp)
                                     }
                                 }
                             }
