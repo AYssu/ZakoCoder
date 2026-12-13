@@ -28,6 +28,8 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
     ProposeMemory("propose_memory", R.string.memory_propose_tool, R.string.memory_propose_tool_desc, true),
     UseMcp("use_mcp", R.string.ai_tool_mcp, R.string.ai_tool_mcp_desc, true),
     AskUser("ask_user", R.string.ai_tool_ask_user, R.string.ai_tool_ask_user_desc),
+    AgentControl("agent_control", R.string.ai_agent_control, R.string.ai_agent_control_desc),
+    DelegateWorker("delegate_worker", R.string.ai_worker, R.string.ai_worker_desc, true),
     DelegateReadOnly("delegate_readonly", R.string.ai_tool_delegate, R.string.ai_tool_delegate_desc),
     SetTaskMode("set_task_mode", R.string.ai_tool_task_mode, R.string.ai_tool_task_mode_desc),
     UpdatePlan("update_plan", R.string.ai_tool_plan, R.string.ai_tool_plan_desc);

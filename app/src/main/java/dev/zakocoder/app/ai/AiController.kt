@@ -24,6 +24,7 @@ data class AiState(val fileAttachments: List<AiFileAttachment> = emptyList(), va
     val turnTimings: List<AiTurnTiming> = emptyList(),
     val turnStatistics: List<AiTurnStatistics> = emptyList(),
     val queuedMessages: List<AiQueuedMessage> = emptyList(),
+    val agentRecords: List<AiAgentRecord> = emptyList(), val agentRoutes: Map<String, AiAgentRoute> = emptyMap(),
     val planningMode: Boolean = false, val automaticDelegation: Boolean = true, val taskUsage: AiTaskUsage = AiTaskUsage(),
     val questions: List<AiUserQuestion> = emptyList(), val questionContinuation: AiQuestionContinuation? = null,
     /** Transient streaming ownership; history never reopens an ended reasoning section. */
@@ -1356,6 +1357,60 @@ class AiController(private val context: Context, root: (String) -> File, private
         return false
     }
 
+    private var activeTeam: AiAgentTeam? = null
+    fun cancelAgent(id: String) { activeTeam?.cancel(id) }
+    fun followAgent(id: String, instruction: String): Boolean = activeTeam?.follow(id, instruction) == true
+    fun setAgentRoute(role: String, route: AiAgentRoute?) {
+        val owner = mutable.value
+        if (owner.active || owner.restoring || owner.historyError || owner.projectId == null) return
+        require(role in AiSubagents.roles || role == "worker")
+        if (route != null) {
+            val profile = models.state.value.catalog.profiles.singleOrNull { it.id == route.profileId } ?: return
+            if (route.endpoint != agentRouteEndpoint(profile) || route.model !in profile.modelChoices + profile.model) return
+        }
+        mutable.update { it.copy(agentRoutes = if (route == null) it.agentRoutes - role else it.agentRoutes + (role to route)) }
+        scope.launch {
+            try { persist() } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* persist exposes the owning history failure. */ }
+        }
+    }
+
+    private fun publishAgent(row: AiAgentRecord) {
+        mutable.update { state ->
+            val records = (state.agentRecords.filterNot { it.id == row.id } + row).takeLast(AiAgentRecords.MAX_RECORDS)
+            state.copy(agentRecords = records)
+        }
+        val group = mutable.value.agentRecords.filter { it.parent == row.parent }.sortedBy { it.started }
+        val preview = group.joinToString("\n") { entry ->
+            val role = when (entry.role) {
+                "planner" -> R.string.team_planner
+                "worker" -> R.string.team_worker
+                "scout" -> R.string.ai_child_scout
+                "reviewer" -> R.string.ai_child_reviewer
+                else -> R.string.ai_child_verifier
+            }
+            val status = when (entry.status) {
+                "running" -> R.string.ai_status_running
+                "completed" -> R.string.ai_phase_completed
+                "completed_with_tool_errors" -> R.string.team_partial
+                "limited" -> R.string.ai_child_limited
+                "cancelled" -> R.string.ai_status_cancelled
+                else -> R.string.ai_status_failed
+            }
+            context.getString(R.string.ai_child_progress, context.getString(role), context.getString(status), entry.rounds, entry.tools) +
+                if (entry.errors > 0) context.getString(R.string.ai_child_errors, entry.errors) else ""
+        }
+        updateEvent(row.parent) { event ->
+            if (group.any { it.status == "running" }) event.copy(preview = preview, status = AiToolStatus.Running, finished = null)
+            else {
+                val results = JSONArray(group.map { child -> JSONObject().put("id", child.id).put("agent", child.role)
+                    .put("status", child.status).put("result", child.result) }).toString()
+                event.copy(preview = preview, status = AiSubagents.outcome(results), output = results.takeLast(64000),
+                    truncated = results.length > 64000, finished = now())
+            }
+        }
+    }
+
     fun setAutomaticDelegation(enabled: Boolean) {
         if (mutable.value.active || mutable.value.restoring || mutable.value.historyError) return
         mutable.update { it.copy(automaticDelegation = enabled) }
@@ -1820,11 +1875,75 @@ class AiController(private val context: Context, root: (String) -> File, private
         var assistant = JSONObject()
         var ruleDelivery = discovered.delivery()
         var mcpChecked = false
+        fun allowed(role: String): Boolean {
+            val state = mutable.value
+            if (!state.automaticDelegation || !AiSubagents.available(state.policy) || !state.active || epoch != taskEpoch) return false
+            return role != "worker" || (!state.planningMode && state.policy.permission(AiTool.ReadFile) == AiPermission.Allow &&
+                state.policy.permission(AiTool.DelegateWorker) != AiPermission.Deny && state.policy.permission(AiTool.WriteFile) != AiPermission.Deny)
+        }
+        val drafts = AgentDraftWorkspace(id) { path -> withContext(Dispatchers.IO) {
+            requireTaskOwner()
+            check(allowed("worker"))
+            if (java.nio.file.Files.notExists(files.resolve(id, path).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) null
+            else files.read(id, path)
+        } }
+        lateinit var team: AiAgentTeam
+        val agentExecution = AiAgentExecution(config, settings, session, { mutable.value },
+            request = { child, childSettings, childMessages, childSchemas ->
+                if (!measureContext(childSettings, childMessages, childSchemas).first.fits)
+                    throw AiTransportException(kind = AiFailure.ContextLimit, diagnostic = "child_context_window_exceeded")
+                session.modelRequest {
+                    transport.request(childSettings, childMessages, childSchemas, proxy = proxy(),
+                        beforeAttempt = { requireTaskOwner(); check(allowed(child.substringAfter(':'))); session.request(); publishUsage() },
+                        cacheKey = AiServiceRequestPolicy.sessionCacheKey(id, "$usageConversation:$taskTurn:$child"),
+                        observe = { record ->
+                            requestObserved(record)
+                            observeUsage(id, usageConversation, record)
+                            mutable.update { state ->
+                                if (epoch != taskEpoch || !state.active || state.projectId != id || state.conversationId != usageConversation || state.turn != taskTurn) state
+                                else state.withRequestLog(record.copy(turn = taskTurn, round = state.round, agent = child))
+                            }
+                        }, delta = {})
+                }
+            }, read = { child, childCall ->
+                val tool = requireNotNull(AiTool.named(childCall.name))
+                check(tool in AiSubagents.tools && mutable.value.policy.permission(tool) == AiPermission.Allow)
+                val childArgs = JSONObject(childCall.arguments)
+                AiToolRegistry.definition(tool).validate(childArgs, target(tool, childArgs))
+                val childEvent = AiToolEvent(java.util.UUID.randomUUID().toString(), childCall.id, tool, childCall.name,
+                    childCall.arguments, "[$child] " + childArgs.optString("reason").take(500), target(tool, childArgs),
+                    permission = AiPermission.Allow, turn = mutable.value.turn)
+                mutable.update { it.copy(events = boundedEvents(it.events + childEvent)) }
+                updateEvent(childEvent.id) { it.copy(status = AiToolStatus.Running, started = now()) }
+                try {
+                    val output = readOnlyTool(id, tool, childArgs, admit = {
+                        check(mutable.value.policy.permission(tool) == AiPermission.Allow)
+                    })
+                    updateEvent(childEvent.id) { it.copy(status = AiToolStatus.Succeeded, output = output.take(16000), truncated = output.length > 16000, finished = now()) }
+                    output
+                } catch (error: Exception) {
+                    updateEvent(childEvent.id) { it.copy(status = if (error is CancellationException) AiToolStatus.Cancelled else AiToolStatus.Failed,
+                        output = context.getString(R.string.ai_child_read_failed), finished = now()) }
+                    throw error
+                } finally { publishUsage() }
+            }, progress = { member, update -> team.detail(member, update) }, drafts = drafts)
+        team = AiAgentTeam(CoroutineScope(currentCoroutineContext()), taskTurn, drafts, ::allowed, ::publishAgent, agentExecution::run)
+        activeTeam = team
+        suspend fun receiveAgents(wait: Boolean): Boolean {
+            val rows = team.collect(wait)
+            if (rows.isEmpty()) return false
+            requireTaskOwner()
+            val evidence = AGENT_EVIDENCE_PREFIX + JSONArray(rows)
+            messages.put(JSONObject().put("role", "user").put("content", evidence))
+            dynamicContext.retain("agents", contextExcerpt(evidence, 12000))
+            return true
+        }
         try { AgentRunner().run(
             request = {
                 deferredLimit?.let { throw it }
                 session.check()
                 receiveSteering()
+                receiveAgents(false)
                 dynamicContext.update("task_mode", AiPlanning.MODE_INSTRUCTION + "\nCurrent task mode: " +
                     if (mutable.value.planningMode) AiPlanning.INSTRUCTION else "Execution; ordinary permissions still apply.")
                 dynamicContext.update("commands", projectCommandContext?.invoke(id).orEmpty())
@@ -1853,20 +1972,21 @@ class AiController(private val context: Context, root: (String) -> File, private
                 val schemaBrowser = available(CapabilityPackage.Browser)
                 val schemaDeviceShell = available(CapabilityPackage.DeviceShell)
                 val schemaDelegation = mutable.value.let { it.automaticDelegation && AiSubagents.available(it.policy) }
+                val workerAvailable = allowed("worker")
                 val schemaPlanning = mutable.value.planningMode
                 val requestTools = withContext(Dispatchers.Default) {
                     android.os.Trace.beginSection("ZakoAi.buildToolSchemas")
                     try {
                         ensureActive()
                         val definitions = AiToolRegistry.definitions(schemaScreen, skillSession != null,
-                            schemaDelegation, schemaBrowser, schemaDeviceShell)
+                            schemaDelegation, schemaBrowser, schemaDeviceShell).filter { it.tool != AiTool.DelegateWorker || workerAvailable }
                         val wire = JSONArray()
                         definitions.forEach { definition -> ensureActive(); wire.put(definition.schema) }
                         definitions.sortedBy { it.tool.ordinal } to AiPlanning.schemas(wire, schemaPlanning)
                     } finally { android.os.Trace.endSection() }
                 }
                 requireTaskOwner()
-                messages.getJSONObject(0).put("content", systemForPackages(available(CapabilityPackage.Screen), settings.systemPrompt, browser = available(CapabilityPackage.Browser), mcp = mcpTaskCatalog == null || currentMcp.isNotBlank(), deviceShell = available(CapabilityPackage.DeviceShell)) + (if (available(CapabilityPackage.DeviceShell)) "\nHost shell identity: " + deviceShellDescription() else "") + (if (mutable.value.policy.yolo) "\nFull Access is explicitly enabled by the user: available app tools are automatically allowed without asking again. This does not enable capability packages, grant Android permissions or missing device-screen system access.\n" else "") + (if (schemaDelegation) "\nFor complex multi-module work, prefer delegate_readonly for independent investigations in one batch. Give each assistant a distinct scope and expected evidence. Use reviewers for risky changes and verifiers to locate coverage. Check findings yourself, implement and run applicable tests. Skip delegation for simple or dependent work, or when the user opts out." else "") + "\nApproval mode: " + (mutable.value.policy.mode?.name ?: "custom/legacy") + "; modes assess each validated call. Unknown scripts and external effects may need approval unless Full Access. ReadOnly approval mode still allows the user to approve edits; the independent task planning mode forbids execution until the user requests implementation.\nOrdinary app permissions (read-only task-mode restrictions additionally apply): " + requestTools.first.joinToString { definition -> "${definition.wire}=${definition.permission(mutable.value.policy).name}" } + "\nTemporary grants for this task only: " + toolGrants.joinToString { it.wire })
+                messages.getJSONObject(0).put("content", systemForPackages(available(CapabilityPackage.Screen), settings.systemPrompt, browser = available(CapabilityPackage.Browser), mcp = mcpTaskCatalog == null || currentMcp.isNotBlank(), deviceShell = available(CapabilityPackage.DeviceShell)) + (if (available(CapabilityPackage.DeviceShell)) "\nHost shell identity: " + deviceShellDescription() else "") + (if (mutable.value.policy.yolo) "\nFull Access is explicitly enabled by the user: available app tools are automatically allowed without asking again. This does not enable capability packages, grant Android permissions or missing device-screen system access.\n" else "") + (if (schemaDelegation) "\nFor complex work prefer delegate_readonly with background=true for independent searches and reviews. Continue unrelated work; wait via agent_control only when dependent. Up to two assistants at once. For disjoint implementation use delegate_worker when available. Review returned drafts and apply accepted changes through write_file with draft_id, path and empty content. Only real writes count as applied. Give each assistant a distinct scope and expected evidence. Use reviewers for risky changes and verifiers to locate coverage. Check findings yourself, implement and run applicable tests. Skip delegation for simple or dependent work, or when the user opts out." else "") + "\nApproval mode: " + (mutable.value.policy.mode?.name ?: "custom/legacy") + "; modes assess each validated call. Unknown scripts and external effects may need approval unless Full Access. ReadOnly approval mode still allows the user to approve edits; the independent task planning mode forbids execution until the user requests implementation.\nOrdinary app permissions (read-only task-mode restrictions additionally apply): " + requestTools.first.joinToString { definition -> "${definition.wire}=${definition.permission(mutable.value.policy).name}" } + "\nTemporary grants for this task only: " + toolGrants.joinToString { it.wire })
                 if (!screenSharingAllowed() && screenImages.isNotEmpty()) {
                     omitScreenTestImages(messages, screenImageIds)
                     imageStore.deleteAll(screenImages)
@@ -1989,7 +2109,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             },
             calls = { reply -> reply.calls },
             complete = { _ ->
-                if (receiveSteering()) return@run false
+                if (receiveAgents(true) || receiveSteering()) return@run false
                 omitScreenTestImages(messages, screenImageIds + browserImageIds)
                 var completed = JSONArray()
                 for (index in turnStart until messages.length()) {
@@ -2067,68 +2187,10 @@ class AiController(private val context: Context, root: (String) -> File, private
                         }
                         mutable.update { it.copy(planningMode = mode.readOnly) }
                         context.getString(if (mode.readOnly) R.string.ai_task_mode_readonly else R.string.ai_task_mode_execution)
-                    }, beforeExecute = session::checkExecution, captureBrowser = ::captureBrowser, delegate = { input, parentEvent ->
-                        check(mutable.value.let { it.automaticDelegation && AiSubagents.available(it.policy) })
-                        val tasks = AiSubagents.tasks(input)
-                        val allowedSchemas = JSONArray(AiSubagents.tools.filter { mutable.value.policy.permission(it) == AiPermission.Allow }.map { AiToolRegistry.definition(it).schema })
-                        require(allowedSchemas.length() > 0)
+                    }, beforeExecute = session::checkExecution, captureBrowser = ::captureBrowser, team = team, delegate = { input, parentEvent, worker ->
                         val evidence = "Parent task:\n" + contextExcerpt(pinnedPrompt, 5000) + "\nCurrent task changes:\n" +
                             contextExcerpt(changeContextForChildren(id), 6000) + "\nProject rules (reference guidance):\n" + contextExcerpt(discovered.text(), 4000)
-                        val progress = linkedMapOf<String, AiSubagentProgress>()
-                        AiSubagents.run(tasks, evidence, session, allowedSchemas, request = { child, childMessages, childSchemas ->
-                            if (!measureContext(settings, childMessages, childSchemas).first.fits)
-                                throw AiTransportException(kind = AiFailure.ContextLimit, diagnostic = "child_context_window_exceeded")
-                            session.modelRequest {
-                                transport.request(settings, childMessages, childSchemas, proxy = proxy(),
-                                    beforeAttempt = { session.request(); publishUsage() },
-                                    cacheKey = AiServiceRequestPolicy.sessionCacheKey(id, "$usageConversation:$parentEvent:$child"),
-                                    observe = { record ->
-                                        requestObserved(record)
-                                        observeUsage(id, usageConversation, record)
-                                        mutable.update { state ->
-                                            if (epoch != taskEpoch || !state.active || state.projectId != id || state.conversationId != usageConversation || state.turn != taskTurn) state
-                                            else state.withRequestLog(record.copy(turn = taskTurn, round = state.round, agent = child))
-                                        }
-                                    }, delta = {})
-                            }
-                        }, execute = { child, childCall ->
-                            val tool = requireNotNull(AiTool.named(childCall.name))
-                            check(tool in AiSubagents.tools && mutable.value.policy.permission(tool) == AiPermission.Allow)
-                            val childArgs = JSONObject(childCall.arguments)
-                            AiToolRegistry.definition(tool).validate(childArgs, target(tool, childArgs))
-                            val childEvent = AiToolEvent(java.util.UUID.randomUUID().toString(), childCall.id, tool, childCall.name,
-                                childCall.arguments, "[$child] " + childArgs.optString("reason").take(500), target(tool, childArgs),
-                                permission = AiPermission.Allow, turn = mutable.value.turn)
-                            mutable.update { it.copy(events = boundedEvents(it.events + childEvent), timeline = (it.timeline + AiEntry(childEvent.id, toolId = childEvent.id, turn = it.turn)).takeLast(512)) }
-                            updateEvent(childEvent.id) { it.copy(status = AiToolStatus.Running, started = now()) }
-                            try {
-                                val output = readOnlyTool(id, tool, childArgs, admit = {
-                                    check(mutable.value.policy.permission(tool) == AiPermission.Allow)
-                                })
-                                updateEvent(childEvent.id) { it.copy(status = AiToolStatus.Succeeded, output = output.take(16000), truncated = output.length > 16000, finished = now()) }
-                                output
-                            } catch (error: Exception) {
-                                updateEvent(childEvent.id) { it.copy(status = if (error is CancellationException) AiToolStatus.Cancelled else AiToolStatus.Failed,
-                                    output = context.getString(R.string.ai_child_read_failed), finished = now()) }
-                                throw error
-                            } finally { publishUsage() }
-                        }, progress = { child, detail ->
-                            progress[child] = detail
-                            updateEvent(parentEvent) { it.copy(preview = progress.entries.sortedBy { row -> row.key }.joinToString("\n") { (name, status) ->
-                                val label = context.getString(when (name.substringAfter(':')) {
-                                    "scout" -> R.string.ai_child_scout
-                                    "reviewer" -> R.string.ai_child_reviewer
-                                    else -> R.string.ai_child_verifier
-                                })
-                                context.getString(R.string.ai_child_progress, label,
-                                context.getString(when (status.phase) {
-                                    AiSubagentPhase.Running -> R.string.ai_status_running
-                                    AiSubagentPhase.Completed -> R.string.ai_phase_completed
-                                    AiSubagentPhase.Limited -> R.string.ai_child_limited
-                                    AiSubagentPhase.Cancelled -> R.string.ai_status_cancelled
-                                    AiSubagentPhase.Failed -> R.string.ai_status_failed
-                                }), status.round, status.tools) + if (status.errors > 0) context.getString(R.string.ai_child_errors, status.errors) else "" }) }
-                        })
+                        team.dispatch(parentEvent, input, worker, evidence)
                     }, loadSkill = { input ->
                         val session = requireNotNull(skillSession) { "On-demand skills are disabled" }
                         val result = withContext(Dispatchers.IO) { session.load(input.getString("skill"), input.optString("resource", "SKILL.md"), currentCoroutineContext()) }
@@ -2211,7 +2273,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                         else -> if (event.tool?.writes == true) refreshRules(emptyList())
                     }
                 }
-                if (event.tool?.writes == true) mutable.value.checkpointId?.let { key -> withContext(Dispatchers.IO) { checkpoints.update(id, key) } }
+                if (event.tool?.writes == true && event.tool != AiTool.DelegateWorker) mutable.value.checkpointId?.let { key -> withContext(Dispatchers.IO) { checkpoints.update(id, key) } }
                 // Keep the tool identity/result, without echoing an entire generated file into every later request.
                 if (call.name == "write_file" && call.arguments.length > 16000 && mutable.value.events.any { it.id == event.id && it.status == AiToolStatus.Succeeded }) {
                     val args = JSONObject(call.arguments)
@@ -2258,6 +2320,8 @@ class AiController(private val context: Context, root: (String) -> File, private
         memoryRuntime.completed(mutable.value, text, settings)
         } finally {
             withContext(NonCancellable) {
+                activeTeam?.close()
+                activeTeam = null
                 if (ownedScreenLease != null) {
                     try { finishScreenTestTask?.invoke(id, ownedScreenLease) }
                     catch (_: Exception) { append(context.getString(R.string.ai_screen_test_cleanup_failed)) }
@@ -2534,7 +2598,8 @@ class AiController(private val context: Context, root: (String) -> File, private
         ownedScreenLease: () -> String?,
         setTaskMode: (JSONObject) -> String,
         loadSkill: suspend (JSONObject) -> String,
-        delegate: suspend (JSONObject, String) -> String,
+        team: AiAgentTeam,
+        delegate: suspend (JSONObject, String, Boolean) -> String,
         beforeExecute: () -> Unit,
         captureBrowser: suspend (String) -> Boolean,
         captureScreen: suspend (android.net.Uri) -> Boolean): String {
@@ -2554,6 +2619,21 @@ class AiController(private val context: Context, root: (String) -> File, private
         }
         val path = args.optString("path")
         if (path.startsWith("attachment:")) AiAttachmentAccess.requireOwned(id, mutable.value, tool, path)
+        if (tool == AiTool.AgentControl && args.optString("action") == "continue") {
+            val child = mutable.value.agentRecords.single { it.id == args.optString("id") }
+            val original = if (child.role == "worker") AiTool.DelegateWorker else AiTool.DelegateReadOnly
+            if (mutable.value.policy.permission(original) != AiPermission.Allow || (child.role == "worker" && mutable.value.planningMode)) {
+                updateEvent(event.id) { it.copy(status = AiToolStatus.Denied, finished = now()) }
+                return context.getString(R.string.ai_permission_blocked)
+            }
+        }
+        val workerDraft = if (tool == AiTool.WriteFile && args.has("draft_id")) {
+            require(args.get("content") == "")
+            team.draft(args.getString("draft_id"), path).also { change ->
+                if (change.before != baselines[path]) throw AiFileFailure(AiFileFailure.Reason.FILE_CONFLICT)
+                args.put("content", requireNotNull(change.after))
+            }
+        } else null
         val fingerprint = tool.wire + "\u0000" + event.target + "\u0000" + if (tool == AiTool.WriteFile) args.getString("content") else if (tool == AiTool.EditFile) args.getJSONArray("edits").toString() else if (tool == AiTool.SendTerminalInput) args.optString("text") + "\u0000" + args.optString("key") else if (tool == AiTool.UseMcp || tool == AiTool.AndroidTest || tool == AiTool.DeviceShell || tool == AiTool.InstallEnvironment) args.toString() else ""
         if (fingerprint in refused) {
             updateEvent(event.id) { it.copy(status = AiToolStatus.Denied, permission = AiPermission.Deny, permissionSource = R.string.ai_permission_rejected_rule, output = context.getString(R.string.ai_tool_rejected), finished = now()) }
@@ -2629,7 +2709,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             else -> Unit
         }
         // The scan can suspend, so it precedes the authorization loop and its revocation checks.
-        if (tool.writes && tool != AiTool.InstallEnvironment && mutable.value.policy.permission(tool) != AiPermission.Deny) ensureTaskCheckpoint(id)
+        if (tool.writes && tool != AiTool.InstallEnvironment && tool != AiTool.DelegateWorker && mutable.value.policy.permission(tool) != AiPermission.Deny) ensureTaskCheckpoint(id)
         val risk = AiPermissionRisks.classify(tool, args)
         do {
             if (!authorized(event, if (tool == AiTool.WriteFile || tool == AiTool.EditFile) AiReview(path, baselines[path]?.text, editedContent ?: args.getString("content")) else null, forceConfirmation = preparingScreen, risk = risk)) {
@@ -2682,12 +2762,14 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
             AiTool.LoadSkill -> loadSkill(args)
             AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles -> readOnlyTool(id, tool, args, baselines)
-            AiTool.DelegateReadOnly -> delegate(args, event.id)
+            AiTool.DelegateReadOnly, AiTool.DelegateWorker -> delegate(args, event.id, tool == AiTool.DelegateWorker)
+            AiTool.AgentControl -> team.control(args)
             AiTool.WriteFile, AiTool.EditFile -> {
                 if (editorOpen(id, path)) throw AiFileFailure(AiFileFailure.Reason.EDITOR_OPEN)
                 recordPath(id, path)
                 val before = baselines[path]
                 val after = withContext(Dispatchers.IO) { files.write(id, path, before, editedContent ?: args.getString("content")) }
+                workerDraft?.let(team::applied)
                 baselines[path] = after
                 mutable.update { it.copy(changes = (it.changes + AiChange(path, before, after, it.turn)).takeLast(32)) }; filesChanged()
                 context.getString(R.string.ai_file_written, path)
@@ -2765,10 +2847,11 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
         }
         val outcome = when {
-            tool == AiTool.DelegateReadOnly -> AiSubagents.outcome(result)
+            tool == AiTool.DelegateReadOnly || tool == AiTool.DelegateWorker -> AiSubagents.outcome(result)
             exit == null || exit == 0 -> AiToolStatus.Succeeded
             else -> AiToolStatus.Failed
         }
+        if (outcome == AiToolStatus.Running) return result
         updateEvent(event.id) {
             val retained = (if (tool == AiTool.InstallEnvironment && it.output.isNotEmpty()) it.output + "\n" else "") + result
             it.copy(status = outcome,

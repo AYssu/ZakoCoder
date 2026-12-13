@@ -42,7 +42,7 @@ internal fun aiToolGlyph(tool: AiTool?): Glyph = when (tool) {
     AiTool.EnvironmentStatus, AiTool.InstallEnvironment -> Glyph.Environment
     AiTool.Browser -> Glyph.Globe
     AiTool.AndroidTest -> Glyph.ReadOnly
-    AiTool.AskUser, AiTool.DelegateReadOnly -> Glyph.Ai
+    AiTool.AskUser, AiTool.DelegateReadOnly, AiTool.DelegateWorker, AiTool.AgentControl -> Glyph.Ai
     else -> Glyph.Extensions
 }
 
@@ -104,6 +104,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
             if (expanded) resultLocation.bringIntoView()
         }
     }
+    val delegation = event.tool == AiTool.DelegateReadOnly || event.tool == AiTool.DelegateWorker
     val expandAction = stringResource(if (expanded) R.string.ai_tool_collapse else R.string.ai_tool_details)
     val expandState = stringResource(if (expanded) R.string.mobile_expanded else R.string.mobile_collapsed)
     val color = if (event.status == AiToolStatus.Failed) MaterialTheme.colorScheme.error
@@ -128,7 +129,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
             WorkbenchIcon(if (expanded) Glyph.Up else Glyph.Down, Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (event.tool == AiTool.DelegateReadOnly && event.preview.isNotBlank() &&
+        if (delegation && event.preview.isNotBlank() &&
             event.status in setOf(AiToolStatus.Running, AiToolStatus.Succeeded, AiToolStatus.Incomplete, AiToolStatus.Failed)) {
             Text(event.preview, Modifier.padding(start = 22.dp), style = MaterialTheme.typography.bodySmall, color = color)
         }
@@ -158,7 +159,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
                     style = MaterialTheme.typography.labelSmall, color = color) }
                 Text(stringResource(R.string.ai_tool_parameters), style = MaterialTheme.typography.labelSmall)
                 CodeDetail(event.input)
-                if (event.preview.isNotEmpty() && event.tool != AiTool.DelegateReadOnly) CodeDetail(event.preview)
+                if (event.preview.isNotEmpty() && !delegation) CodeDetail(event.preview)
                 if (event.output.isNotEmpty()) {
                     Text(stringResource(R.string.ai_tool_output), style = MaterialTheme.typography.labelSmall)
                     CodeDetail(event.output, Modifier.bringIntoViewRequester(resultLocation), animated = event.status == AiToolStatus.Running)
@@ -168,7 +169,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
             }
         }
         if (!expanded && event.status == AiToolStatus.Failed && event.output.isNotEmpty() &&
-            (event.tool != AiTool.DelegateReadOnly || event.preview.isBlank())) {
+            (!delegation || event.preview.isBlank())) {
             Text(event.output.take(800), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall, maxLines = 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

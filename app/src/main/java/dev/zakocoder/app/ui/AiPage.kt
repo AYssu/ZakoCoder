@@ -311,6 +311,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                 }
                 if (entry.turn > 0 && displayActivity.entries.getOrNull(index + 1)?.turn != entry.turn) {
+                    AgentTurnSummary(state, entry.turn) { detailPanel = "agents" }
                     if (entry.turn == state.turn && state.active) {
                         AiConversationProgress(state, onDetails = { planDetails = true })
                     }

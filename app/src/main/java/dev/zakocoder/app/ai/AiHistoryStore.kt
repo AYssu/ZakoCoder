@@ -459,6 +459,8 @@ open class AiHistoryStore(private val directory: File) {
         .put("phase", state.phase.name).put("trimmed", state.historyTrimmed)
         .put("round", state.round).put("toolCount", state.toolCount)
         .put("automaticDelegation", state.automaticDelegation)
+        .put("agentRecords", AiAgentRecords.encode(state.agentRecords))
+        .put("agentRoutes", AiAgentRecords.encodeRoutes(state.agentRoutes))
         .put("planningMode", state.planningMode)
         .put("taskUsage", JSONObject().put("requests", state.taskUsage.requests).put("tools", state.taskUsage.tools)
             .put("tokens", state.taskUsage.tokens).put("estimatedRequests", state.taskUsage.estimatedRequests).put("elapsedMs", state.taskUsage.elapsedMs))
@@ -582,9 +584,9 @@ open class AiHistoryStore(private val directory: File) {
                         val stateUpdate = message.optString("content").startsWith(AI_CONTEXT_UPDATE) &&
                             message.keys().asSequence().toSet() in setOf(setOf("role", "content"), setOf("role", "content", AI_SKILL_SNAPSHOT)) &&
                             turn.getJSONObject(messageIndex - 1).let { previous ->
-                                previous.optString("role") == "tool" || steeringMessage(previous)
+                                previous.optString("role") == "tool" || steeringMessage(previous) || agentEvidence(previous)
                             }
-                        require(pending.isEmpty() && (!seenAssistant || stateUpdate || steering))
+                        require(pending.isEmpty() && (!seenAssistant || stateUpdate || steering || agentEvidence(message)))
                     }
                     "assistant" -> {
                         seenAssistant = true
@@ -592,8 +594,10 @@ open class AiHistoryStore(private val directory: File) {
                         val calls = message.optJSONArray("tool_calls")
                         if (calls == null || calls.length() == 0) {
                             // A late supplement may arrive after the provider's first final reply.
-                            // Only a validated steering envelope can reopen that same task.
-                            require(messageIndex == turn.length() - 1 || steeringMessage(turn.getJSONObject(messageIndex + 1)))
+                            // A late local child result may also require a final synthesis.
+                            require(messageIndex == turn.length() - 1 || turn.getJSONObject(messageIndex + 1).let {
+                                steeringMessage(it) || agentEvidence(it)
+                            })
                         }
                         else {
                             require(calls.length() <= 8 && messageIndex < turn.length() - 1)
@@ -649,7 +653,8 @@ open class AiHistoryStore(private val directory: File) {
             require(ids.length() <= 4)
             (0 until ids.length()).map { index -> (ids.get(index) as? String ?: error("invalid_attachment_id")).also { require(AiFileAttachments.validId(it)) } }
         } else emptyList()
-        val state = AiState(fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", true), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
+        val state = AiState(agentRecords = AiAgentRecords.decode(json.optJSONArray("agentRecords")),
+            agentRoutes = AiAgentRecords.decodeRoutes(json.optJSONObject("agentRoutes")), fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", true), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
             round = if (continuation != null) json.optInt("round").also { require(it >= 0) } else 0,
             toolCount = if (continuation != null) json.optInt("toolCount").also { require(it >= 0) } else 0, turnTimings = timings, turnStatistics = statistics, checkpointId = checkpointId, conversationId = json.getString("id"), turn = json.getInt("turn"), timeline = timeline, events = restored, plan = plan,
             contextSummary = summary, contextCompactions = compactions, contextChars = contextChars,

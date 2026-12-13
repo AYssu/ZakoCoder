@@ -43,6 +43,7 @@ internal fun AiAgentSettings(state: AiState, controller: AiController) {
             }
         }
         if (state.active) Text(stringResource(R.string.ai_child_busy), style = MaterialTheme.typography.bodySmall, color = muted)
+        AiAgentTeamPanel(state, controller)
         AiTaskUsageContent(state)
     }
 }

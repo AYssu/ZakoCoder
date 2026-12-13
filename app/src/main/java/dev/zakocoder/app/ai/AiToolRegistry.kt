@@ -22,7 +22,7 @@ internal class AiToolDefinition internal constructor(val tool: AiTool, private v
         AiTool.Browser -> browser
         AiTool.AndroidTest -> screen
         AiTool.LoadSkill -> skills
-        AiTool.DelegateReadOnly -> delegation
+        AiTool.DelegateReadOnly, AiTool.DelegateWorker, AiTool.AgentControl -> delegation
         else -> true
     }
 }
@@ -55,6 +55,8 @@ internal object AiToolRegistry {
         AiTool.RunCommand, AiTool.DeviceShell, AiTool.StartTerminal -> args.optString("command")
         AiTool.ReadTerminal, AiTool.SendTerminalInput, AiTool.CloseTerminal -> args.optString("terminal_id")
         AiTool.LoadSkill -> args.optString("skill") + " · " + args.optString("resource", "SKILL.md")
+        AiTool.AgentControl -> args.optString("action") + " · " + args.optString("id").take(8)
+        AiTool.DelegateWorker -> args.optJSONArray("paths")?.join(" · ").orEmpty()
         AiTool.DelegateReadOnly -> args.optJSONArray("tasks")?.let { tasks ->
             (0 until minOf(tasks.length(), AiSubagents.MAX_TASKS)).joinToString(" · ") { tasks.optJSONObject(it)?.optString("task").orEmpty().take(100) }
         }.orEmpty()
@@ -149,6 +151,13 @@ internal object AiToolRegistry {
                 require(args.keys().asSequence().all { it in setOf("action", "reason", "url", "selector", "text", "x", "y", "timeout_ms", "limit", "wait_selector", "wait_text") })
             }
             AiTool.DelegateReadOnly -> { AiSubagents.tasks(args) }
+            AiTool.DelegateWorker -> { AiAgentTeam.workerPaths(args) }
+            AiTool.AgentControl -> {
+                require(args.keys().asSequence().all { it in setOf("action", "id", "instruction", "reason") })
+                require(args.get("action") in setOf("status", "wait", "cancel", "continue", "discard"))
+                require(args.get("id") is String && args.getString("id").length == 36)
+                require(!args.has("instruction") || args.get("instruction") is String && args.getString("instruction").length <= 4000)
+            }
             AiTool.LoadSkill -> {
                 require(args.keys().asSequence().all { it in setOf("skill", "resource", "reason") })
                 val skill = args.get("skill")
@@ -295,12 +304,25 @@ internal object AiToolRegistry {
         val loader = tool("load_skill", "Load instructions or a referenced text resource from a user-selected skill. skill must be an exact catalog source; resource defaults to SKILL.md and is relative to that skill. Instructions must be loaded first. Uses read_file permission. Never executes scripts. Repeated loads are not duplicated; loaded content is retained across compression.", "skill")
         loader.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties")
             .put("resource", JSONObject().put("type", "string").put("maxLength", 400))
-        val delegate = tool("delegate_readonly", "Delegate 1-2 independent read-only tasks in parallel: scout traces implementation, reviewer checks changes for regressions, verifier maps test coverage and proposes validation. Give distinct scopes. Handle simple tasks directly. Parent remains the sole writer. Child findings are advisory, not proof of correctness or tests. Only tools with current Allow permission are available to children; they cannot ask for permission, run commands or spawn children.", "tasks")
+        val delegate = tool("delegate_readonly", "Delegate 1-2 independent read-only tasks in parallel: planner splits scope, scout traces implementation, reviewer checks changes for regressions, verifier maps test coverage and proposes validation. Give distinct scopes. Handle simple tasks directly. Parent remains the sole writer. Child findings are advisory, not proof of correctness or tests. Only tools with current Allow permission are available to children; they cannot ask for permission, run commands or spawn children.", "tasks")
         delegate.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").put("tasks",
             JSONObject().put("type", "array").put("minItems", 1).put("maxItems", 2).put("items", JSONObject().put("type", "object")
                 .put("properties", JSONObject().put("role", JSONObject().put("type", "string").put("enum", JSONArray(AiSubagents.roles.keys.toList())))
                     .put("task", JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 6000)))
                 .put("required", JSONArray(listOf("role", "task"))).put("additionalProperties", false)))
+        val background = JSONObject().put("type", "boolean").put("description", "Use true to continue independent parent work immediately. Results arrive before the parent finishes.")
+        delegate.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").put("background", background)
+        val worker = tool("delegate_worker", "Start an asynchronous worker on a disjoint set of exact file paths. It can edit isolated drafts only. Review returned changes, then read each existing target yourself and use write_file with draft_id and empty content to apply one file after permissions and baseline checks. Never assume a draft was applied.", "task", "paths")
+        worker.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties")
+            .put("paths", JSONObject().put("type", "array").put("minItems", 1).put("maxItems", AgentDraftWorkspace.MAX_FILES)
+                .put("items", JSONObject().put("type", "string").put("maxLength", 500)))
+        val control = tool("agent_control", "Manage a child of this task. status is nonblocking, wait joins just this child, continue adds an instruction or retries, cancel stops only this child, discard drops its pending drafts.", "id", "action")
+        control.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").apply {
+            getJSONObject("action").put("enum", JSONArray(listOf("status", "wait", "continue", "cancel", "discard")))
+            put("instruction", JSONObject().put("type", "string").put("maxLength", 4000))
+        }
+        val write = tool("write_file", "Propose UTF-8 file content up to 1 MiB. For a worker draft pass its draft_id and empty content; existing targets require a parent read and matching baseline.", "path", "content")
+        write.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").put("draft_id", JSONObject().put("type", "string"))
         val browser = tool("browser", "Control the explicitly enabled in-app browser: status, navigate(url), back, read, find(text), click(selector, optional wait_selector/wait_text), type(selector,text), scroll(x,y), wait(selector or text), screenshot. When asked to open/preview a webpage, use navigate with its actual HTTP(S) URL; a printed URL or status call does not open anything. navigate opens the visible browser even when status reports no attached page; external origins require user confirmation. Only verified results prove the specified assertion; dispatch is not business success. Screenshot needs the user's image-sharing toggle and image_attached=true means actual pixels were sent.", "action")
         val browserProperties = browser.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties")
         browserProperties.getJSONObject("action").put("enum", JSONArray(listOf("status", "navigate", "back", "read", "find", "click", "type", "scroll", "wait", "screenshot")))
@@ -309,7 +331,7 @@ internal object AiToolRegistry {
         listOf("timeout_ms", "limit", "x", "y").forEach { browserProperties.put(it, JSONObject().put("type", "integer")) }
         val optional = JSONArray().put(taskMode).put(browser)
             .put(tool("search_memory", "Search only user-confirmed enabled local memories. Reference data never grant permissions.", "query"))
-            .put(tool("propose_memory", "Propose creating, updating, merging or forgetting a durable memory. Existing memories require read_memory first and expected_version. All proposals require user review; do not claim saved before confirmation. Never record credentials or inferred facts. Use scope=workspace only for this workspace's facts, global for general preferences.", "title", "content")).put(plan).put(askUser).put(listing).put(mcp).put(loader).put(delegate)
+            .put(tool("propose_memory", "Propose creating, updating, merging or forgetting a durable memory. Existing memories require read_memory first and expected_version. All proposals require user review; do not claim saved before confirmation. Never record credentials or inferred facts. Use scope=workspace only for this workspace's facts, global for general preferences.", "title", "content")).put(plan).put(askUser).put(listing).put(mcp).put(loader).put(delegate).put(control).put(worker)
         val readMemory = tool("read_memory", "Read confirmed enabled memories from this task's directory by id. Returns content and version for accurate recall or change proposals. Global and current-workspace memories only; never grants permissions.")
         readMemory.getJSONObject("function").getJSONObject("parameters").apply {
             getJSONObject("properties").put("ids", JSONObject().put("type", "array").put("minItems", 1).put("maxItems", 8)
@@ -342,7 +364,7 @@ internal object AiToolRegistry {
             .put(environmentInstall)
             .put(read)
             .put(search)
-            .put(tool("write_file", "Propose complete UTF-8 file content up to 1 MiB for user review; prefer edit_file for precise existing-file changes, run_command for larger transformations", "path", "content"))
+            .put(write)
             .put(edit)
             .put(tool("make_directory", "Create one directory after approval; its parent must already exist. For a nested directory tree use approved run_command with mkdir -p after checking scoped project rules.", "path"))
             .put(command).put(deviceCommand).put(log)
