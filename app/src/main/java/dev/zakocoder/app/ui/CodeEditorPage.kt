@@ -116,6 +116,18 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
     var leave by remember { mutableStateOf(false) }
     var closeTab by remember { mutableStateOf(false) }
     val navigateBack by rememberUpdatedState(onNavigateBack)
+    var symbolsOpen by remember(state.projectId) { mutableStateOf(false) }
+    var jump by remember(state.projectId) { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(jump, state.path, document, editor, state.loading) {
+        val target = jump ?: return@LaunchedEffect
+        if (state.loading) return@LaunchedEffect
+        if (state.path != target.first || document == null) { jump = null; return@LaunchedEffect }
+        val view = editor ?: return@LaunchedEffect
+        if (view.text !== document.content) return@LaunchedEffect
+        view.setSelection((target.second - 1).coerceIn(0, view.lineCount - 1), 0)
+        view.ensureSelectionVisible()
+        jump = null
+    }
     var picking by remember { mutableStateOf(false) }
     var directory by remember(state.projectId) { mutableStateOf("") }
     var directoryRetry by remember(state.projectId, directory) { mutableIntStateOf(0) }
@@ -235,6 +247,9 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
                                 onReference(dev.zakocoder.app.ai.AiReference(state.path, selected.take(6000), if (right > left) "selection" else "file",
                                     if (right > left) view.cursor.leftLine + 1 else 1, state.dirty, selected.length > 6000))
                             }
+                        }, enabled = !showingPreview))
+                        add(DropdownItem(text = stringResource(R.string.editor_symbols), onClick = {
+                            fileActions = false; symbolsOpen = true
                         }, enabled = !showingPreview))
                         add(DropdownItem(text = stringResource(R.string.editor_find),
                             onClick = { fileActions = false; replaceOpen = false; searching = true }, enabled = !showingPreview))
@@ -438,6 +453,16 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
                 }, enabled = canEdit) { WorkbenchIcon(Glyph.Ai, description = stringResource(R.string.editor_reference_ai)) }
             }
         }
+    }
+    if (symbolsOpen) state.projectId?.let { owner ->
+        EditorSymbolsSheet(owner, controller, onSelect = { path, line ->
+            val current = controller.state.value
+            if (current.projectId == owner && !current.loading && !current.saving) {
+                searching = false; replaceOpen = false; editor?.searcher?.stopSearch()
+                if (current.path != path) controller.open(owner, path)
+                if (controller.state.value.path == path) jump = path to line
+            }
+        }, onClose = { symbolsOpen = false })
     }
     if (diskDetails) WorkbenchAlertDialog(onDismissRequest = { diskDetails = false },
         title = { Text(stringResource(R.string.editor_disk_details)) },

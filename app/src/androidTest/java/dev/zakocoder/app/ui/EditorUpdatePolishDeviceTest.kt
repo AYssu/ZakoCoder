@@ -125,7 +125,7 @@ class EditorUpdatePolishDeviceTest {
         val project = File(root, "projects/$id").apply { mkdirs() }
         File(project, "main.py").writeText("alpha alpha\nbeta\n")
         val longName = "workspace_configuration_helpers.py"
-        File(project, longName).writeText("answer = 42\n")
+        File(project, longName).writeText("answer = 42\n\ndef read_answer():\n    return answer\n")
         lateinit var controller: EditorController
         var initialized = false
         val density = context.resources.displayMetrics.density
@@ -194,9 +194,22 @@ class EditorUpdatePolishDeviceTest {
                     click(context.getString(R.string.editor_replace_all))
                     await("remaining matches replaced") { view.text.toString() == "omega omega\nbeta\n" }
                     click(context.getString(R.string.editor_close_search))
+                    await("Replacement mode disposed") { !has(context.getString(R.string.editor_close_search)) }
                     click(context.getString(R.string.editor_file_actions)); click(context.getString(R.string.editor_find))
+                    await("Reopened find bar visible") { has(context.getString(R.string.editor_close_search)) }
                     assertFalse("reopening find never inherits replace mode", has(context.getString(R.string.editor_replacement)))
                     click(context.getString(R.string.editor_close_search))
+                    await("Find mode disposed") { !has(context.getString(R.string.editor_close_search)) }
+                    click(context.getString(R.string.editor_file_actions)); click(context.getString(R.string.editor_symbols))
+                    val harness = UpgradeUiHarness()
+                    harness.setField(R.string.editor_symbols_query, "read_answer")
+                    harness.await("Method found outside the open file") { harness.has("read_answer") }
+                    harness.capture("editor-symbols/${if (dark) "night" else "day"}-search")
+                    harness.click("read_answer")
+                    await("Foreign symbol opens its declaration line") {
+                        controller.state.value.path == longName && editor(scenario)?.cursor?.leftLine == 2
+                    }
+                    harness.capture("editor-symbols/${if (dark) "night" else "day"}-jump")
                 }
             }
         } finally {

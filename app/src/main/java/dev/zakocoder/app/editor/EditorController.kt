@@ -20,6 +20,8 @@ class EditorDocument(var baseline: FileBaseline) {
     var conflict: Boolean = false
 }
 
+data class EditorSymbol(val name: String, val path: String, val line: Int, val kind: String, val caller: String?, val limited: Boolean)
+
 data class EditorTab(val projectId: String, val path: String, val dirty: Boolean)
 enum class EditorDiskState { Unchanged, Changed, Unavailable }
 
@@ -108,6 +110,19 @@ class EditorController(private val context: Context, private val projects: Proje
             try { draftMutex.lock(); try { withContext(Dispatchers.IO) { drafts.save(snapshot); locations.save(positionSnapshot) } } finally { draftMutex.unlock() } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = context.getString(R.string.editor_draft_error)) } }
+        }
+    }
+    private val symbolIndex = dev.zakocoder.app.ai.WorkspaceSymbolIndex(projects::directory)
+    suspend fun searchSymbols(projectId: String, query: String, scope: String): List<EditorSymbol> = withContext(Dispatchers.IO) {
+        require(mutable.value.projectId == projectId)
+        val data = org.json.JSONObject(symbolIndex.query(projectId, query, limit = 64, scope = scope))
+        val limited = data.getBoolean("limited") || data.getBoolean("truncated")
+        val matches = data.getJSONArray("matches")
+        if (matches.length() == 0 && limited) return@withContext listOf(EditorSymbol("", "", 0, "", null, true))
+        List(matches.length()) { i ->
+            val item = matches.getJSONObject(i)
+            EditorSymbol(item.getString("name"), item.getString("path"), item.getInt("line"), item.getString("kind"),
+                item.optString("caller").ifBlank { null }, limited)
         }
     }
     suspend fun listFiles(id: String, directory: String) = withContext(Dispatchers.IO) { projects.files(id, directory) }
