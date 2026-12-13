@@ -1,5 +1,7 @@
 package dev.zakocoder.app.ai
 
+import dev.zakocoder.app.memory.LocalSemanticRecall
+
 /** Search uses the displayed local transcript, never provider settings, request bodies or model context. */
 enum class AiConversationSearchKind { User, Assistant, Reasoning, Tool, Error, Title }
 
@@ -50,4 +52,15 @@ internal object AiConversationSearch {
         return AiConversationSearchHit(projectId, conversationId, entryId, title, updated, kind,
             prefix + displayed.substring(start, end) + suffix, matchStart, matchStart + query.length)
     }
+}
+
+internal fun AiConversationSearchResult.semanticMatches(query: String, limit: Int): AiConversationSearchResult {
+    if (query.isBlank()) return copy(hits = emptyList())
+    val documents = hits.mapIndexed { i, hit -> LocalSemanticRecall.Document(i.toString(), "", hit.snippet, hit.updated) }
+    val matches = LocalSemanticRecall.search(documents, query, limit + 1)
+    return copy(hits = matches.take(limit).map { match ->
+        val hit = hits[match.id.toInt()]
+        AiConversationSearch.hit(hit.projectId, hit.conversationId, hit.entryId, hit.title, hit.updated,
+            hit.kind, hit.snippet, query) ?: hit.copy(snippet = contextExcerpt(hit.snippet, 300))
+    }, partial = partial || matches.size > limit)
 }

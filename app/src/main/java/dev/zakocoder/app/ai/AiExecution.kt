@@ -23,6 +23,7 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
     DeviceShell("device_shell", R.string.ai_device_shell_tool, R.string.ai_device_shell_tool_desc, true),
     AndroidTest("android_test", R.string.ai_screen_test_tool, R.string.ai_screen_test_tool_desc, true),
     Browser("browser", R.string.browser_title, R.string.browser_tool_description, true),
+    RecallHistory("recall_history", R.string.recall_history, R.string.recall_history_desc),
     SearchMemory("search_memory", R.string.memory_search_tool, R.string.memory_search_tool_desc),
     ReadMemory("read_memory", R.string.memory_read_tool, R.string.memory_read_tool_desc),
     ProposeMemory("propose_memory", R.string.memory_propose_tool, R.string.memory_propose_tool_desc, true),
@@ -36,7 +37,7 @@ enum class AiTool(val wire: String, val label: Int, val description: Int, val wr
     companion object { fun named(name: String) = entries.singleOrNull { it.wire == name } }
 }
 enum class AiPermission(val label: Int) { Allow(R.string.ai_permission_allow), Ask(R.string.ai_permission_ask), Deny(R.string.ai_permission_deny) }
-data class AiPolicy(val default: AiPermission = AiPermission.Ask, val overrides: Map<AiTool, AiPermission> = AiTool.entries.filterNot { it.writes || it == AiTool.ReadTerminal || it == AiTool.ReadCommandLog }.associateWith { AiPermission.Allow }, val yolo: Boolean = false, val mode: AiPermissionPreset? = null) {
+data class AiPolicy(val default: AiPermission = AiPermission.Ask, val overrides: Map<AiTool, AiPermission> = AiTool.entries.filterNot { it.writes || it == AiTool.ReadTerminal || it == AiTool.RecallHistory || it == AiTool.ReadCommandLog }.associateWith { AiPermission.Allow }, val yolo: Boolean = false, val mode: AiPermissionPreset? = null) {
     // YOLO is a separately confirmed project choice. It grants app tool execution only;
     // capability packages, target leases and Android system authorization still apply.
     fun permission(tool: AiTool): AiPermission = if (tool == AiTool.LoadSkill) permission(AiTool.ReadFile) else if (tool == AiTool.ReadMemory) permission(AiTool.SearchMemory) else if (yolo) AiPermission.Allow else overrides[tool] ?: (if (tool == AiTool.EditFile) overrides[AiTool.WriteFile] else null) ?: default

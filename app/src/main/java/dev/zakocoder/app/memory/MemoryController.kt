@@ -24,7 +24,15 @@ internal data class MemoryState(
     val pendingVisible: List<AgentMemory> = emptyList(),
     val settings: MemorySettings = MemorySettings(), val uses: List<MemoryUseRecord> = emptyList(),
     val activity: MemoryActivity = MemoryActivity(),
-) { val proposals: List<AgentMemory> get() = entries.filter { it.pending } }
+) {
+    val proposals: List<AgentMemory> get() = entries.filter { it.pending }
+
+    /** Derive on opening one proposal, not for every pair on every state change. Never persisted. */
+    suspend fun similarFor(proposalId: String): List<AgentMemory> = withContext(Dispatchers.Default) {
+        val candidate = entries.firstOrNull { it.id == proposalId && it.pending } ?: return@withContext emptyList()
+        MemoryChanges.reviewCandidates(entries, candidate)
+    }
+}
 
 internal class MemoryController(private val repository: MemoryRepository, private val scope: CoroutineScope) {
     constructor(context: Context, scope: CoroutineScope) : this(MemoryRepository(context), scope)
@@ -42,15 +50,20 @@ internal class MemoryController(private val repository: MemoryRepository, privat
         catch (failure: MemoryStorageException) { mutable.update { it.copy(error = failure.failure, loaded = false) } }
         finally { mutable.update { it.copy(loading = false) } }
     } }
-    private fun publish(store: MemoryStore) {
-        val entries = store.entries.map { proposal ->
-            if (!proposal.pending || proposal.operation == MemoryOperation.Create) proposal else proposal.copy(conflict =
-                (listOfNotNull(proposal.targetId) + proposal.relatedIds).any { id ->
-                    store.entries.none { it.id == id && !it.pending && it.workspaceId == proposal.workspaceId && it.version == proposal.targetVersions[id] }
-                })
+    private suspend fun publish(store: MemoryStore) {
+        val entries = withContext(Dispatchers.Default) {
+            val confirmed = store.entries.filterNot { it.pending }.associateBy { it.id }
+            store.entries.map { proposal ->
+                if (!proposal.pending || proposal.operation == MemoryOperation.Create) proposal else proposal.copy(conflict =
+                    (listOfNotNull(proposal.targetId) + proposal.relatedIds).any { id ->
+                        val entry = confirmed[id]
+                        entry == null || entry.workspaceId != proposal.workspaceId || entry.version != proposal.targetVersions[id]
+                    })
+            }
         }
-        mutable.update { it.copy(entries = entries, loaded = true,
-        settings = store.settings, uses = store.uses, activity = store.activity, loading = false) } }
+        mutable.update { it.copy(entries = entries, loaded = true, settings = store.settings,
+            uses = store.uses, activity = store.activity, loading = false) }
+    }
     fun search(query: String) { mutable.update { it.copy(query = query.take(MemoryPolicy.MAX_QUERY_CHARS)) }; refreshSearch(true) }
     fun clearError() { mutable.update { if (it.loaded) it.copy(error = null) else it } }
 
@@ -67,7 +80,7 @@ internal class MemoryController(private val repository: MemoryRepository, privat
         workspaceId: String? = null, category: MemoryCategory? = null, aliases: List<String>? = null,
         expectedVersion: String? = null, relatedIds: List<String> = emptyList(), relatedVersions: Map<String, String> = emptyMap(),
         allowAutomaticApply: Boolean = true, evidence: String = "", rationale: String = "",
-    ): Job = change { store ->
+    ): Job = change(preflight = allowAutomaticApply) { store ->
         val targetBefore = store.entries.firstOrNull { it.id == targetId && !it.pending }
         val effectiveAliases = aliases ?: targetBefore?.aliases.orEmpty()
         val effectiveCategory = category ?: targetBefore?.category ?: MemoryCategory.Preference
@@ -81,7 +94,11 @@ internal class MemoryController(private val repository: MemoryRepository, privat
         fun idFor(versions: Map<String, String>): String {
             val identity = listOf(source, op.name, targetId.orEmpty(), versions.toSortedMap().entries.joinToString { "${it.key}=${it.value}" },
                 effectiveCategory.name, effectiveAliases.joinToString("\u001f")).joinToString("\u001e")
-            return "p-" + MemoryPolicy.fingerprint(identity, listOf(title, content).joinToString("\n---\n"), workspaceId).take(60)
+            // Legacy v2 proposals still replay idempotently. Newly issued ids preserve case and scope.
+            val legacy = "p-" + MemoryPolicy.fingerprint(identity, listOf(title, content).joinToString("\n---\n"), workspaceId).take(60)
+            if (legacy in store.handledProposalIds || store.entries.any { it.id == legacy && it.workspaceId == workspaceId &&
+                    it.title == title.trim() && it.content == content.trim() }) return legacy
+            return MemoryPolicy.proposalId(identity, title, content, workspaceId)
         }
         // Replay must be recognized before resolving deleted/merged-away targets.
         val declaredVersions = targets.mapNotNull { id ->
@@ -105,7 +122,10 @@ internal class MemoryController(private val repository: MemoryRepository, privat
                 val next = store.copy(entries = store.entries + candidate)
                 // Users explicitly opt in. Destructive operations and protected core entries always remain pending.
                 if (allowAutomaticApply && store.settings.autoApply && op in setOf(MemoryOperation.Create, MemoryOperation.Update) &&
-                    targets.none { id -> store.entries.any { it.id == id && it.core } }) MemoryChanges.accept(next, proposalId) else next
+                    targets.none { id -> store.entries.any { it.id == id && it.core } } &&
+                    MemoryChanges.reviewCandidates(store.entries, candidate).isEmpty()) {
+                    MemoryChanges.accept(next, proposalId)
+                } else next
             }
         }
     }
@@ -133,14 +153,16 @@ internal class MemoryController(private val repository: MemoryRepository, privat
     suspend fun settings(): MemorySettings = repository.loadStore().settings
 
     suspend fun contextFor(query: String, workspaceId: String? = null): MemoryContextSnapshot {
-        val entries = repository.load()
-        return withContext(Dispatchers.Default) { MemoryPolicy.context(entries, query, workspaceId) }
+        val store = repository.loadStore()
+        return withContext(Dispatchers.Default) { MemoryPolicy.context(store.entries, query, workspaceId, store.uses) }
     }
     suspend fun searchFor(query: String, limit: Int = 8, workspaceId: String? = null): List<AgentMemory> {
-        val entries = repository.load()
+        val store = repository.loadStore()
         return withContext(Dispatchers.Default) {
-            MemoryPolicy.search(entries.filter { it.enabled && !it.pending && MemoryPolicy.isInScope(it, workspaceId) &&
-                MemoryPolicy.isSafe(it) }, query).take(limit.coerceIn(0, 16))
+            val entries = store.entries.filter { it.enabled && !it.pending && MemoryPolicy.isInScope(it, workspaceId) &&
+                MemoryPolicy.isSafe(it) }
+            val uses = store.uses.filter { it.workspaceId == null || it.workspaceId == workspaceId }
+            MemoryPolicy.recall(entries, query, uses).take(limit.coerceIn(0, 16))
         }
     }
     suspend fun readForConsolidation(workspaceId: String?): List<AgentMemory> = repository.load().filter {
@@ -167,8 +189,13 @@ internal class MemoryController(private val repository: MemoryRepository, privat
                 if (debounce) delay(120)
                 val snapshot = mutable.value
                 val (visible, pendingVisible) = withContext(Dispatchers.Default) {
-                    MemoryPolicy.search(snapshot.entries.filterNot { it.pending }, snapshot.query) to
-                        MemoryPolicy.search(snapshot.entries.filter { it.pending }, snapshot.query)
+                    val confirmed = snapshot.entries.filterNot { it.pending }
+                    val visible = if (snapshot.query.isBlank()) MemoryPolicy.recall(confirmed, "", snapshot.uses) else {
+                        // Disabled entries remain findable by the owner, but cannot teach the active corpus.
+                        val (active, inactive) = confirmed.partition { it.enabled && MemoryPolicy.isSafe(it) }
+                        MemoryPolicy.recall(active, snapshot.query, snapshot.uses) + MemoryPolicy.search(inactive, snapshot.query)
+                    }
+                    visible to MemoryPolicy.search(snapshot.entries.filter { it.pending }, snapshot.query)
                 }
                 mutable.update { current ->
                     if (generation != searchGeneration.get() || current.query != snapshot.query || current.entries !== snapshot.entries) current
@@ -177,9 +204,28 @@ internal class MemoryController(private val repository: MemoryRepository, privat
             }
         }
     }
-    private fun change(block: (MemoryStore) -> MemoryStore): Job = scope.launch { operations.withLock {
+    // Repository transforms are synchronous on IO. Preflight expensive similarity work on Default,
+    // then compare under the repository lock so a concurrent edit cannot authorize a stale auto-apply.
+    private suspend fun preflightProposal(block: (MemoryStore) -> MemoryStore): MemoryStore {
+        var before = repository.loadStore()
+        repeat(3) {
+            val next = withContext(Dispatchers.Default) { block(before) }
+            var committed = false
+            val result = repository.changeStore { current ->
+                if (current != before) current else {
+                    committed = true
+                    next
+                }
+            }
+            if (committed) return result
+            before = result
+        }
+        throw MemoryStorageException(MemoryFailure.ReadWrite)
+    }
+
+    private fun change(preflight: Boolean = false, block: (MemoryStore) -> MemoryStore): Job = scope.launch { operations.withLock {
         mutable.update { it.copy(busy = true, error = null) }
-        try { publish(repository.changeStore(block)); refreshSearch(false) }
+        try { publish(if (preflight) preflightProposal(block) else repository.changeStore(block)); refreshSearch(false) }
         catch (failure: CancellationException) { throw failure }
         catch (failure: MemoryStorageException) { mutable.update { it.copy(error = failure.failure,
             loaded = it.loaded && failure.failure !in setOf(MemoryFailure.Corrupt, MemoryFailure.UnsupportedVersion)) } }
@@ -193,13 +239,28 @@ internal class MemoryController(private val repository: MemoryRepository, privat
     private companion object { const val UNCHANGED_SCOPE = "__unchanged_memory_scope__" }
     private fun normalizeAliases(values: List<String>): List<String> = values.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     private fun duplicate(entries: List<AgentMemory>, candidate: AgentMemory): Boolean = entries.any {
-        it.category == candidate.category && MemoryPolicy.fingerprint(it.title, it.content, it.workspaceId) ==
-            MemoryPolicy.fingerprint(candidate.title, candidate.content, candidate.workspaceId)
+        it.workspaceId == candidate.workspaceId && it.category == candidate.category &&
+            (!it.pending || it.operation == MemoryOperation.Create) && it.title == candidate.title &&
+            it.content == candidate.content && it.aliases.containsAll(candidate.aliases)
     }
 }
 
 /** Preflight every member before changing any file-equivalent memory object. */
 internal object MemoryChanges {
+    /** Related proposals never replace an existing memory unless the user explicitly accepts it. */
+    fun reviewCandidates(entries: List<AgentMemory>, candidate: AgentMemory): List<AgentMemory> {
+        if (candidate.operation != MemoryOperation.Create && candidate.operation != MemoryOperation.Update) return emptyList()
+        val existing = entries.filter {
+            it.id != candidate.id && it.id != candidate.targetId && it.workspaceId == candidate.workspaceId &&
+                it.category == candidate.category && (!it.pending || it.operation == MemoryOperation.Create)
+        }
+        // An identical title may conceal a version bump or an opposite instruction. Keep it for review
+        // even when polarity or numeric guards intentionally exclude it from the similar-body matches.
+        val sameTitle = existing.filter { it.title.equals(candidate.title, ignoreCase = true) && MemoryPolicy.isSafe(it) }
+        if (sameTitle.size >= 3) return sameTitle.take(3)
+        return (sameTitle + LocalSemanticRecall.similar(existing, candidate)).distinctBy { it.id }.take(3)
+    }
+
     /** Batch is a single repository transaction; preflight against one immutable snapshot. */
     fun acceptAll(store: MemoryStore, ids: List<String>): MemoryStore {
         val selected = ids.distinct()

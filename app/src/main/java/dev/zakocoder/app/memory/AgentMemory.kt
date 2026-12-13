@@ -97,6 +97,13 @@ internal object MemoryPolicy {
         MessageDigest.getInstance("SHA-256").digest(
             listOf(workspaceId.orEmpty(), title, content).joinToString("\n") { it.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ") }.toByteArray()
         ).joinToString("") { "%02x".format(it) }
+    /** Workspace ids, aliases, filenames and code can differ by case or whitespace. */
+    fun proposalId(identity: String, title: String, content: String, workspaceId: String?): String {
+        val fields = listOf(workspaceId.orEmpty(), identity, title.trim(), content.trim())
+        val bytes = fields.joinToString("") { "${it.length}:$it" }.toByteArray()
+        return "p2-" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+
     private val tokenPattern = Regex("[\\p{L}\\p{N}_+.#-]+")
 
     fun validate(entry: AgentMemory) {
@@ -120,6 +127,7 @@ internal object MemoryPolicy {
         require(listOf(entry.title, entry.content, entry.source).none { '\u0000' in it })
     }
 
+    /** Keep the deterministic lexical subset for consolidation's read/validate handshake and pending items. */
     fun search(entries: List<AgentMemory>, query: String): List<AgentMemory> {
         val text = query.trim().take(MAX_QUERY_CHARS).lowercase(Locale.ROOT)
         if (text.isEmpty()) return entries.sortedByDescending { it.updatedAt }
@@ -130,7 +138,27 @@ internal object MemoryPolicy {
             .map { it.first }
     }
 
-    fun context(entries: List<AgentMemory>, query: String, workspaceId: String? = null): MemoryContextSnapshot {
+    /** Caller supplies the permitted corpus before building any co-occurrence vectors. */
+    fun recall(entries: List<AgentMemory>, query: String, uses: List<MemoryUseRecord> = emptyList(),
+        now: Long = System.currentTimeMillis()): List<AgentMemory> {
+        val text = query.take(MAX_QUERY_CHARS).trim().lowercase(Locale.ROOT)
+        val bounded = entries.take(MAX_ENTRIES)
+        if (text.isEmpty()) return LocalSemanticRecall.rank(bounded, text, uses, now)
+        val terms = queryTerms(text)
+        val lexical = bounded.associate { it.id to score(it, text, terms) }
+        // A pair of documents alone cannot distinguish shared boilerplate from a learned relation.
+        val ranked = if (bounded.size == 2) {
+            val hits = bounded.filter { LocalSemanticRecall.rank(listOf(it), text, now = now).isNotEmpty() }
+            LocalSemanticRecall.rank(hits, text, uses, now)
+        } else LocalSemanticRecall.rank(bounded, text, uses, now)
+        // Retain sparse-vector misses (partial identifiers, single characters and unindexed spans).
+        // Exact title/alias matches stay ahead of incidental content; importance breaks lexical ties.
+        val fallback = bounded.filter { lexical.getValue(it.id) > 0 }.sortedByDescending { it.updatedAt }
+        return (ranked + fallback).distinctBy { it.id }.sortedByDescending { lexical.getValue(it.id) }
+    }
+
+    fun context(entries: List<AgentMemory>, query: String, workspaceId: String? = null,
+        uses: List<MemoryUseRecord> = emptyList()): MemoryContextSnapshot {
         val available = entries.filter { it.enabled && !it.pending && isInScope(it, workspaceId) && isSafe(it) }
         var used = 0
         val core = available.filter { it.core }.sortedBy { it.id }.filter { entry ->
@@ -138,12 +166,15 @@ internal object MemoryPolicy {
             if (used + cost <= MAX_CORE_CHARS) { used += cost; true } else false
         }
         val relevant = emptyList<AgentMemory>()
-        // Keep the directory useful but bounded; rank likely entries before recent entries.
-        val sentIds = (core + relevant).map { it.id }.toSet()
-        val ranked = (search(available, query) + available.sortedByDescending { it.updatedAt }).distinctBy { it.id }
+        // Matched items lead, followed by important items not covered by the query.
+        val sentIds = core.mapTo(mutableSetOf()) { it.id }
+        val usage = uses.takeLast(MAX_USES).filter { it.workspaceId == null || it.workspaceId == workspaceId }
+        val ranked = recall(available, query, usage) +
+            if (query.take(MAX_QUERY_CHARS).isBlank()) emptyList() else recall(available, "", usage)
         val directory = mutableListOf<MemoryDirectoryEntry>()
         for (entry in ranked) {
-            if (entry.id in sentIds || directory.size >= MAX_DIRECTORY) continue
+            if (directory.size >= MAX_DIRECTORY) break
+            if (!sentIds.add(entry.id)) continue
             val item = MemoryDirectoryEntry(entry.id, entry.title, entry.category, entry.workspaceId, entry.aliases.take(3), entry.version, entry.content.replace(Regex("\\s+"), " ").take(80))
             val cost = entry.id.length + entry.title.length + item.aliases.sumOf { it.length + 2 } + item.summary.length + 65
             if (used + cost + 100 > MAX_CONTEXT_CHARS) continue

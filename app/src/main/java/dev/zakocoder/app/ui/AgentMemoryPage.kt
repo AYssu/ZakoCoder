@@ -250,6 +250,12 @@ private fun MemoryDetail(entry: AgentMemory, entries: List<AgentMemory>, uses: L
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (entry.conflict) Text(stringResource(R.string.agent_memory_conflict), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error)
+                val similar by produceState(emptyList<AgentMemory>(), entry.id, entries) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        MemoryChanges.reviewCandidates(entries, entry)
+                    }
+                }
+                similar.forEach { item -> MemoryTextBlock(stringResource(R.string.recall_similar, item.title), item.content) }
                 originals.forEach { original -> MemoryTextBlock(stringResource(R.string.agent_memory_before, original.title), original.content) }
                 if (entry.operation != MemoryOperation.Delete) MemoryTextBlock(stringResource(R.string.agent_memory_after), entry.content)
                 else Text(stringResource(R.string.agent_memory_delete_proposal_effect), style = MaterialTheme.typography.bodyMedium)

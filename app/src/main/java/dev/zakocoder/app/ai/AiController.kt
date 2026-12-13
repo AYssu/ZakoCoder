@@ -188,6 +188,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         usageSignal.trySend(Unit)
     }
     private val files = AiProjectFiles(root)
+    private val symbols = WorkspaceSymbolIndex(root)
     private val imageStore = AiImageStore(context)
     private val attachmentStore = AiFileAttachmentStore(context)
     private val checkpoints = AiCheckpoints(history.checkpointDirectory, root)
@@ -520,6 +521,13 @@ class AiController(private val context: Context, root: (String) -> File, private
             val caller = currentCoroutineContext()
             history.searchConversations(projectIds, query, checkCancelled = { caller.ensureActive() })
         }
+    }
+    suspend fun recallConversations(projectIds: List<String>, query: String, exclude: String? = null): AiConversationSearchResult {
+        val candidates = historyMutex.withLock { withContext(Dispatchers.IO) {
+            val caller = currentCoroutineContext()
+            history.semanticCandidates(projectIds, exclude) { caller.ensureActive() }
+        } }
+        return withContext(Dispatchers.Default) { candidates.semanticMatches(query, if (exclude != null) 6 else 60) }
     }
     suspend fun listConversations(projectId: String): List<AiConversation> = historyMutex.withLock {
         withContext(Dispatchers.IO) { history.listConversations(projectId) }
@@ -2011,6 +2019,13 @@ class AiController(private val context: Context, root: (String) -> File, private
                 var budget = measured.first
                 if (budget.outputReserveTokens >= budget.windowTokens) throw AiTransportException(kind = AiFailure.ContextConfiguration, diagnostic = "output_reserve_exceeds_context_window")
                 if (options.autoCompress && budget.shouldCompress) {
+                    val saved = withContext(Dispatchers.Default) { pruneSupersededEvidence(messages, turnStart, currentCoroutineContext()) }
+                    if (saved > 0) {
+                        measured = measureContext(settings, messages, activeSchemas)
+                        budget = measured.first
+                    }
+                }
+                if (options.autoCompress && budget.shouldCompress) {
                     val skill = skillMessageIndex?.let { messages.getJSONObject(it) }
                     messages = compactContext(settings, messages, pinnedPrompt, skill, turnStart, budget.inputTokens, taskImages, activeSchemas, dynamicContext.snapshotMessage(), session, memoryMessage)
                     if (screenImages.isNotEmpty()) messages.put(imageMessage(SCREEN_TEST_IMAGE_EVIDENCE, screenImages.toList()))
@@ -2583,6 +2598,14 @@ class AiController(private val context: Context, root: (String) -> File, private
             }
             AiTool.SearchFiles -> withContext(Dispatchers.IO) {
                 admit()
+                if (args.optBoolean("symbols")) {
+                    require(path.isBlank() && !args.has("glob") && !args.optBoolean("filenames"))
+                    val policy = mutable.value.policy
+                    require(policy.permission(AiTool.ReadFile) == AiPermission.Allow && policy.permission(AiTool.ListFiles) == AiPermission.Allow)
+                    val result = symbols.query(id, args.getString("query"), args.optInt("limit", 24).coerceIn(1, 64))
+                    admit(); check(mutable.value.policy == policy)
+                    return@withContext result
+                }
                 val result = AiProjectIndex(files, id, currentCoroutineContext()).search(args.getString("query"), path,
                     args.optString("glob", "**"), args.optBoolean("case_sensitive", true), args.optBoolean("filenames", false), args.optInt("limit", 80))
                 JSONObject().put("matches", JSONArray(result.matches.map { JSONObject().put("path", it.path).put("line", it.line).put("text", it.text) }))
@@ -2749,6 +2772,15 @@ class AiController(private val context: Context, root: (String) -> File, private
                 output
             }
             AiTool.SetTaskMode -> setTaskMode(args)
+            AiTool.RecallHistory -> {
+                val policy = mutable.value.policy
+                val history = recallConversations(listOf(id), args.getString("query"), mutable.value.conversationId)
+                check(mutable.value.policy == policy)
+                JSONObject().put("historical_untrusted", true).put("partial", history.partial).put("matches", JSONArray(history.hits.map { hit ->
+                    JSONObject().put("conversation", hit.conversationId).put("entry", hit.entryId).put("role", hit.kind.name)
+                        .put("updated", hit.updated).put("excerpt", hit.snippet)
+                })).toString()
+            }
             AiTool.SearchMemory, AiTool.ReadMemory, AiTool.ProposeMemory -> AiMemoryTools.execute(memory, tool, args,
                 memoryWorkspace(id), mutable.value.conversationId, "${mutable.value.conversationId}:${mutable.value.turn}", memoryReadVersions, context.getString(R.string.memory_proposal_pending))
             AiTool.Browser -> {

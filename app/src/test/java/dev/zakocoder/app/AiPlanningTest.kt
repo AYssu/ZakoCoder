@@ -12,7 +12,7 @@ class AiPlanningTest {
     @Test fun planningAllowsProjectInspectionAndClarificationOnly() {
         val required = setOf(AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles, AiTool.LoadSkill,
             AiTool.ReadCommandLog, AiTool.ListTerminals, AiTool.ReadTerminal, AiTool.DelegateReadOnly, AiTool.AgentControl,
-            AiTool.AskUser, AiTool.UpdatePlan, AiTool.SearchMemory, AiTool.ReadMemory, AiTool.SetTaskMode, AiTool.EnvironmentStatus)
+            AiTool.AskUser, AiTool.UpdatePlan, AiTool.RecallHistory, AiTool.SearchMemory, AiTool.ReadMemory, AiTool.SetTaskMode, AiTool.EnvironmentStatus)
         assertEquals(required, AiTool.entries.filter(AiPlanning::allows).toSet())
     }
 

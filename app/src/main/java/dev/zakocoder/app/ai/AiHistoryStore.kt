@@ -136,8 +136,8 @@ open class AiHistoryStore(private val directory: File) {
             while (reader.hasNext()) {
                 checkCancelled()
                 when (val key = reader.nextName()) {
-                    "schemaVersion", "id", "title", "updated", "error" -> result.put(key, scalar())
-                    "timeline" -> result.put(key, entries(setOf("id", "text", "tool", "role", "turn", "reasoning"), 512))
+                    "schemaVersion", "id", "title", "updated", "error", "ownerProjectId" -> result.put(key, scalar())
+                    "timeline" -> result.put(key, entries(setOf("id", "text", "tool", "role", "turn", "reasoning", "inputLength"), 512))
                     "events" -> result.put(key, entries(setOf("id", "output", "turn"), 64))
                     else -> reader.skipValue()
                 }
@@ -147,6 +147,61 @@ open class AiHistoryStore(private val directory: File) {
             checkCancelled()
             result
         }
+    }
+
+    /** Project only visible messages, never request bodies, referenced files or reasoning. */
+    internal fun semanticCandidates(projects: List<String>, exclude: String?, check: () -> Unit): AiConversationSearchResult {
+        val rows = java.util.PriorityQueue<AiConversationSearchHit>(compareBy { it.updated })
+        var bytes = 0L; var skipped = 0; var scanned = 0; var partial = projects.size > 1024
+        for (projectId in projects.distinct().take(1024)) {
+            check()
+            val directory = project(projectId)
+            if (!directory.exists()) continue
+            if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) { skipped++; continue }
+            val files = directory.listFiles()
+            if (files == null || files.size > 64) { skipped++; continue }
+            for (name in files.map { it.name.removeSuffix(".bak") }.distinct()) {
+                check()
+                if (!name.endsWith(".json") || name == "selected.json" || name == "$exclude.json") continue
+                try {
+                    val file = File(directory, session(name.removeSuffix(".json")))
+                    val backup = File(directory, "$name.bak")
+                    require(!Files.isSymbolicLink(file.toPath()) && !Files.isSymbolicLink(backup.toPath()))
+                    val size = (if (backup.exists()) backup else file).length()
+                    require(size in 1..64L * 1024 * 1024)
+                    if (bytes + size > AiConversationSearch.MAX_SCAN_BYTES) { partial = true; continue }
+                    bytes += size
+                    val json = readSearchRecord(file, check)
+                    require(json.getString("id") == file.nameWithoutExtension)
+                    if (exclude != null && json.optString("ownerProjectId", projectId) != projectId) continue
+                    val entries = json.getJSONArray("timeline")
+                    val title = json.getString("title").take(80)
+                    val updated = json.getLong("updated")
+                    val pending = mutableListOf<AiConversationSearchHit>()
+                    for (i in entries.length() - 1 downTo 0) {
+                        check()
+                        if (pending.size == 64) { partial = true; break }
+                        val e = entries.getJSONObject(i)
+                        val kind = when (e.getString("role")) {
+                            "User" -> AiConversationSearchKind.User
+                            "Assistant" -> AiConversationSearchKind.Assistant
+                            else -> continue
+                        }
+                        if (!e.isNull("tool")) continue
+                        val body = e.getString("text")
+                        val text = if (kind == AiConversationSearchKind.User) body.take(e.optInt("inputLength", body.length).coerceIn(0, body.length)) else body
+                        if (text.isBlank() || dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(text) ||
+                            dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(title)) continue
+                        pending += AiConversationSearchHit(projectId, file.nameWithoutExtension, e.getString("id").take(100),
+                            title, updated, kind, contextExcerpt(text, 1800), -1, -1)
+                    }
+                    for (row in pending) { rows.add(row); if (rows.size > 1024) { rows.poll(); partial = true } }
+                    scanned++
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { skipped++ }
+            }
+        }
+        return AiConversationSearchResult(rows.sortedByDescending { it.updated }, scanned, skipped, partial || skipped > 0)
     }
 
     /** Blocking, read-only full transcript search. The controller holds its history mutex on IO.
@@ -291,7 +346,7 @@ open class AiHistoryStore(private val directory: File) {
         val origin = json.optString("ownerProjectId")
         if (origin.isEmpty() || origin == projectId) return state
         // Chat history and attachments travel; grants, old-root rollback and pending work don't.
-        return state.copy(checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
+        return state.copy(agentRoutes = emptyMap(), checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
             references = emptyList(), queuedMessages = emptyList(), questionContinuation = null,
             taskRecovery = "", recoveryNotes = (state.recoveryNotes + "This conversation was moved to another work directory. Previous tool outputs describe the previous directory. Inspect current files before acting; old rollback checkpoints and permissions do not transfer.").takeLast(4))
     }

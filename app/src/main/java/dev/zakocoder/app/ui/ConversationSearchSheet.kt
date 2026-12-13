@@ -32,6 +32,7 @@ internal fun ConversationSearchSheet(
     onHit: (projectId: String, conversationId: String, entryId: String) -> Unit,
     onDismiss: () -> Unit,
     revision: Any? = null,
+    semanticSearch: (suspend (String) -> AiConversationSearchResult)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf<AiConversationSearchResult?>(null) }
@@ -39,10 +40,11 @@ internal fun ConversationSearchSheet(
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var request by remember { mutableIntStateOf(0) }
-    val currentSearch by rememberUpdatedState(search)
+    var semantic by rememberSaveable { mutableStateOf(false) }
+    val currentSearch by rememberUpdatedState(if (semantic) semanticSearch ?: search else search)
     val projectNames = remember(projects) { projects.associate { it.id to it.name } }
     val projectIds = remember(projects) { projects.map { it.id } }
-    LaunchedEffect(query, projectIds, revision, retry) {
+    LaunchedEffect(query, projectIds, revision, retry, semantic) {
         val ticket = ++request
         val value = query.trim()
         result = null
@@ -61,6 +63,10 @@ internal fun ConversationSearchSheet(
         subtitle = stringResource(R.string.conversation_search_scope)) {
         WorkbenchTextField(query, { if (it.length <= 200) query = it }, singleLine = true,
             label = stringResource(R.string.conversation_search_query), modifier = Modifier.fillMaxWidth())
+        if (semanticSearch != null) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(stringResource(R.string.recall_semantic), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            WorkbenchSwitch(semantic, { semantic = it })
+        }
         when {
             query.isBlank() -> Text(stringResource(R.string.conversation_search_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -36,7 +36,7 @@ internal fun aiToolGlyph(tool: AiTool?): Glyph = when (tool) {
     AiTool.StartTerminal, AiTool.SendTerminalInput, AiTool.CloseTerminal, AiTool.DeviceShell -> Glyph.Terminal
     AiTool.ReadFile, AiTool.WriteFile, AiTool.EditFile -> Glyph.File
     AiTool.ListFiles, AiTool.MakeDirectory -> Glyph.Projects
-    AiTool.SearchFiles, AiTool.SearchMemory -> Glyph.Search
+    AiTool.SearchFiles, AiTool.RecallHistory, AiTool.SearchMemory -> Glyph.Search
     AiTool.ReadMemory -> Glyph.File
     AiTool.UpdatePlan, AiTool.SetTaskMode -> Glyph.History
     AiTool.EnvironmentStatus, AiTool.InstallEnvironment -> Glyph.Environment
