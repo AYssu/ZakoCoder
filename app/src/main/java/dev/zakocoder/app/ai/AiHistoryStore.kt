@@ -346,7 +346,7 @@ open class AiHistoryStore(private val directory: File) {
         val origin = json.optString("ownerProjectId")
         if (origin.isEmpty() || origin == projectId) return state
         // Chat history and attachments travel; grants, old-root rollback and pending work don't.
-        return state.copy(agentRoutes = emptyMap(), checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
+        return state.copy(resumePoint = null, autoVerify = false, agentRoutes = emptyMap(), checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
             references = emptyList(), queuedMessages = emptyList(), questionContinuation = null,
             taskRecovery = "", recoveryNotes = (state.recoveryNotes + "This conversation was moved to another work directory. Previous tool outputs describe the previous directory. Inspect current files before acting; old rollback checkpoints and permissions do not transfer.").takeLast(4))
     }
@@ -514,6 +514,7 @@ open class AiHistoryStore(private val directory: File) {
         .put("phase", state.phase.name).put("trimmed", state.historyTrimmed)
         .put("round", state.round).put("toolCount", state.toolCount)
         .put("automaticDelegation", state.automaticDelegation)
+        .put("autoVerify", state.autoVerify).put("resumePoint", state.resumePoint?.encode())
         .put("agentRecords", AiAgentRecords.encode(state.agentRecords))
         .put("agentRoutes", AiAgentRecords.encodeRoutes(state.agentRoutes))
         .put("planningMode", state.planningMode)
@@ -708,10 +709,12 @@ open class AiHistoryStore(private val directory: File) {
             require(ids.length() <= 4)
             (0 until ids.length()).map { index -> (ids.get(index) as? String ?: error("invalid_attachment_id")).also { require(AiFileAttachments.validId(it)) } }
         } else emptyList()
-        val state = AiState(agentRecords = AiAgentRecords.decode(json.optJSONArray("agentRecords")),
+        val resume = AiTaskResume.decode(json.optJSONObject("resumePoint"))?.takeIf { continuation == null &&
+            it.turn == json.getInt("turn") && it.conversation == json.getString("id") }
+        val state = AiState(resumePoint = resume, autoVerify = json.opt("autoVerify") == true, agentRecords = AiAgentRecords.decode(json.optJSONArray("agentRecords")),
             agentRoutes = AiAgentRecords.decodeRoutes(json.optJSONObject("agentRoutes")), fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", true), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
-            round = if (continuation != null) json.optInt("round").also { require(it >= 0) } else 0,
-            toolCount = if (continuation != null) json.optInt("toolCount").also { require(it >= 0) } else 0, turnTimings = timings, turnStatistics = statistics, checkpointId = checkpointId, conversationId = json.getString("id"), turn = json.getInt("turn"), timeline = timeline, events = restored, plan = plan,
+            round = if (continuation != null || resume != null) json.optInt("round").also { require(it >= 0) } else 0,
+            toolCount = if (continuation != null || resume != null) json.optInt("toolCount").also { require(it >= 0) } else 0, turnTimings = timings, turnStatistics = statistics, checkpointId = checkpointId, conversationId = json.getString("id"), turn = json.getInt("turn"), timeline = timeline, events = restored, plan = plan,
             contextSummary = summary, contextCompactions = compactions, contextChars = contextChars,
             estimatedContextTokens = json.optLong("estimatedContextTokens", 0).coerceAtLeast(0), contextWindowTokens = json.optInt("contextWindowTokens", 128000).coerceIn(8192, 2097152),
             contextOutputReserveTokens = json.optInt("contextOutputReserveTokens", 8192).coerceAtLeast(0),

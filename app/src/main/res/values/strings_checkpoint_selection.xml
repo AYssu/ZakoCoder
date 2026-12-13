@@ -1,0 +1,31 @@
+<resources>
+    <string name="checkpoint_select_file">选择整个文件：%1$s</string>
+    <string name="checkpoint_expand_hunks">按差异块选择：%1$s</string>
+    <string name="checkpoint_collapse_hunks">收起差异块：%1$s</string>
+    <string name="checkpoint_select_hint">勾选整个文件，或展开选择差异块。点文件名查看完整差异。</string>
+    <string name="checkpoint_hunks_hint">仅选文字块时，文件权限和编码标记单独保留。点预览右侧图标查看整块内容。</string>
+    <string name="checkpoint_hunk_lines">原文第 %1$d 行 → 修改后第 %2$d 行</string>
+    <string name="checkpoint_hunk_detail">查看第 %1$d 块完整差异</string>
+    <string name="checkpoint_hunk_break">换行</string>
+    <string name="checkpoint_selected_hunks">已选 %1$d 个差异块</string>
+    <string name="checkpoint_whole_file">整文件</string>
+    <string name="checkpoint_new_file">新增文件</string>
+    <string name="checkpoint_deleted_file">删除文件</string>
+    <string name="checkpoint_kept_file">已保留</string>
+    <string name="checkpoint_undone_file">已撤销</string>
+    <string name="checkpoint_selection_count">已选 %1$d 个整文件、%2$d 个差异块</string>
+    <string name="checkpoint_selection_clear">清空选择</string>
+    <string name="checkpoint_selection_keep">保留所选</string>
+    <string name="checkpoint_selection_undo">撤销所选</string>
+    <string name="checkpoint_selection_keep_detail">保留的改动将从此检查点的恢复范围中移除，之后恢复剩余内容也不会撤销它们。当前文件保持不变。</string>
+    <string name="checkpoint_selection_undo_detail">只撤销以下改动。选择整文件时会一同恢复权限、删除新增文件或还原被删文件。文件将逐个处理，中断时已完成的进度会保留。</string>
+    <string name="checkpoint_selection_interrupted">这是任务中断后的当前版本，可能包含你后续的编辑。</string>
+    <string name="checkpoint_selection_conflict">操作未完成。文件或权限可能已变更，也可能仍在编辑器中打开。请关闭相关文件，重新审阅剩余改动。</string>
+    <string name="checkpoint_selection_processing">正在处理所选改动…</string>
+    <string name="checkpoint_selection_kept">已保留所选改动。</string>
+    <string name="checkpoint_selection_undone">已撤销所选改动。</string>
+    <string name="checkpoint_selection_resolved">所选改动均已处理。</string>
+    <string name="checkpoint_selection_kept_count">已保留 %1$d 个文件</string>
+    <string name="checkpoint_selection_remaining">恢复剩余改动</string>
+    <string name="checkpoint_selection_remaining_detail">将恢复此检查点中尚未处理的改动。已保留的内容仍会保留，已撤销的文件不会重复恢复。</string>
+</resources>

@@ -14,10 +14,54 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.UUID
 
-data class AiCheckpoint(val id: String, val created: Long, val turn: Int, val changed: Int, val limited: Boolean, val sealed: Boolean, val restored: Boolean, val conversation: String = "", val restoredCount: Int = 0)
+data class AiCheckpoint(val id: String, val created: Long, val turn: Int, val changed: Int, val limited: Boolean, val sealed: Boolean, val restored: Boolean, val conversation: String = "", val restoredCount: Int = 0, val keptCount: Int = 0, val selectionApplied: Boolean = false)
 class AiCheckpointRecovery internal constructor(internal val project: String, internal val checkpoint: String,
     internal val baselineManifest: String, internal val manifest: String, val changes: List<AiCheckpointChange>, val limited: Boolean, val restoredCount: Int)
-data class AiCheckpointChange(val path: String, val before: String?, val after: String?, val directory: Boolean = false, val beforeMode: String? = null, val afterMode: String? = null)
+data class AiCheckpointChange(val path: String, val before: String?, val after: String?, val directory: Boolean = false,
+    val beforeMode: String? = null, val afterMode: String? = null, internal val revision: String = "",
+    val restored: Boolean = false, val kept: Boolean = false) {
+    val selectable: Boolean get() = revision.isNotEmpty() && !directory && !restored && !kept &&
+        (before == null || beforeMode != null) && (after == null || afterMode != null)
+
+    /** Each contiguous edit is independent. Lines include their original CR/LF and final terminator. */
+    fun hunks(): List<AiCheckpointHunk> {
+        if (!selectable || before == null || after == null || before == after) return emptyList()
+        fun lines(text: String) = buildList {
+            var start = 0
+            text.forEachIndexed { i, c ->
+                if (c == '\n' || (c == '\r' && text.getOrNull(i + 1) != '\n')) {
+                    add(text.substring(start, i + 1)); start = i + 1
+                }
+            }
+            if (start < text.length) add(text.substring(start))
+        }
+        val edits = lineEdits(lines(before), lines(after))
+        val result = mutableListOf<AiCheckpointHunk>()
+        var old = 1; var new = 1; var i = 0; var offset = 0
+        while (i < edits.size) {
+            if (edits[i].kind == ' ') {
+                offset += edits[i++].text.length; old++; new++
+                continue
+            }
+            val oldStart = old; val newStart = new
+            val removed = StringBuilder(); val added = StringBuilder()
+            while (i < edits.size && edits[i].kind != ' ') {
+                val edit = edits[i++]
+                if (edit.kind == '-') { removed.append(edit.text); old++ }
+                else { added.append(edit.text); new++ }
+            }
+            result += AiCheckpointHunk("$revision:${result.size}", oldStart, newStart, removed.toString(), added.toString(), offset)
+            offset += added.length
+        }
+        return result
+    }
+}
+
+data class AiCheckpointHunk(val id: String, val oldStart: Int, val newStart: Int, val before: String, val after: String,
+    internal val offset: Int)
+
+/** An empty hunk set selects the whole file, including creation/deletion, mode and BOM. */
+data class AiCheckpointSelection(val change: AiCheckpointChange, val hunks: Set<String> = emptySet())
 
 /** Private, bounded byte snapshots. Never claims to reverse package/network/database side effects. Caller owns IO. */
 class AiCheckpoints(private val base: File, private val root: (String) -> File) {
@@ -25,13 +69,14 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
     private data class Item(val bytes: ByteArray, val mode: String, val directory: Boolean = false) { val hash get() = if (directory) "directory" else hash(bytes) }
     private data class Snapshot(val files: Map<String, Item>, val paths: Set<String>, val limited: Boolean, val complete: Boolean, val directories: Map<String, Item>)
     companion object {
+        private val restoreLock = Any()
         private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         private val excluded = setOf("node_modules", "build", ".gradle", ".cache", ".venv", "venv", "target", "dist", "__pycache__", "backups")
     }
     private fun project(id: String) = File(base, hash(id.toByteArray())).apply { mkdirs() }
     fun workspaceRestorations(id: String): List<AiRestoration> {
         val journal = AiWorkspaceHistory(project(id))
-        journal.observeLegacy(list(id))
+        journal.observeLegacy(list(id).filterNot { it.keptCount > 0 && it.restoredCount == 0 })
         return journal.records()
     }
     fun workspaceContext(id: String) = AiWorkspaceHistory(project(id)).context(workspaceRestorations(id))
@@ -176,13 +221,17 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
         } catch (error: Exception) { dir.deleteRecursively(); throw error }
     }
     suspend fun update(id: String, checkpoint: String, sealed: Boolean = false) {
-        val dir = directory(id, checkpoint); val json = readManifest(dir)
+        val dir = directory(id, checkpoint)
         val snapshot = capture(id)
-        applySnapshot(id, dir, json, snapshot)
-        json.put("sampledAt", System.currentTimeMillis())
-        json.put("sealed", sealed)
-        writeManifest(dir, json)
-        pruneBlobs(dir, json)
+        synchronized(restoreLock) {
+            val json = readManifest(dir)
+            require(!json.optBoolean("selectionApplied")) { "A reviewed checkpoint cannot be re-sampled" }
+            applySnapshot(id, dir, json, snapshot)
+            json.put("sampledAt", System.currentTimeMillis())
+            json.put("sealed", sealed)
+            writeManifest(dir, json)
+            pruneBlobs(dir, json)
+        }
     }
     private fun applySnapshot(id: String, dir: File, json: JSONObject, snapshot: Snapshot) {
         val entries = json.getJSONArray("entries")
@@ -222,26 +271,48 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
     fun list(id: String): List<AiCheckpoint> = project(id).listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { dir ->
         try {
             val j = readManifest(dir); val entries = j.getJSONArray("entries")
-            AiCheckpoint(j.getString("id"), j.getLong("created"), j.getInt("turn"), (0 until entries.length()).count { changed(entries.getJSONObject(it)) }, j.getBoolean("limited"), j.getBoolean("sealed"), j.optBoolean("restored"), j.optString("conversation"), j.optJSONArray("restoredPaths")?.length() ?: if (j.optBoolean("restored")) (0 until entries.length()).count { changed(entries.getJSONObject(it)) } else 0)
+            val count = (0 until entries.length()).count { changed(entries.getJSONObject(it)) }
+            val kept = j.optJSONArray("keptPaths")?.length() ?: 0
+            AiCheckpoint(j.getString("id"), j.getLong("created"), j.getInt("turn"), count, j.getBoolean("limited"),
+                j.getBoolean("sealed"), j.optBoolean("restored"), j.optString("conversation"),
+                j.optJSONArray("restoredPaths")?.length() ?: if (j.optBoolean("restored") && kept == 0) count else 0, kept, j.optBoolean("selectionApplied"))
         } catch (_: Exception) { null }
     }.sortedByDescending { it.created }
     suspend fun reviewInterrupted(id: String, checkpoint: String): AiCheckpointRecovery {
-        val dir = directory(id, checkpoint); val json = readManifest(dir)
-        require(!json.getBoolean("sealed") && !json.optBoolean("restored"))
-        // Freeze an explicitly reviewed current version, never silently attribute post-crash edits to AI.
-        reconcileIntent(id, checkpoint, dir, json)
-        val baseline = json.toString()
-        applySnapshot(id, dir, json, capture(id))
-        pruneBlobs(dir, json, JSONObject(baseline))
-        val done = json.optJSONArray("restoredPaths")?.let { a -> (0 until a.length()).map(a::getString).toSet() }.orEmpty()
-        return AiCheckpointRecovery(id, checkpoint, baseline, json.toString(), changes(dir, json).filter { it.path !in done }, json.getBoolean("limited"), done.size)
-    }
-    fun changes(id: String, checkpoint: String): List<AiCheckpointChange> {
         val dir = directory(id, checkpoint)
-        return changes(dir, readManifest(dir))
+        val snapshot = capture(id)
+        return synchronized(restoreLock) {
+            val json = readManifest(dir)
+            require(!json.getBoolean("sealed") && !json.optBoolean("restored"))
+            // Freeze an explicitly reviewed current version, never silently attribute post-crash edits to AI.
+            reconcileIntent(id, checkpoint, dir, json)
+            val baseline = json.toString()
+            applySnapshot(id, dir, json, snapshot)
+            pruneBlobs(dir, json, JSONObject(baseline))
+            val done = paths(json, "restoredPaths")
+            AiCheckpointRecovery(id, checkpoint, baseline, json.toString(), changes(dir, json).filter { it.path !in done }, json.getBoolean("limited"), done.size)
+        }
     }
-    private fun changes(dir: File, json: JSONObject): List<AiCheckpointChange> {
+    fun changes(id: String, checkpoint: String): List<AiCheckpointChange> = synchronized(restoreLock) {
+        val dir = directory(id, checkpoint)
+        val json = readManifest(dir)
+        if (json.has("hunkStage")) reconcileIntent(id, checkpoint, dir, json)
+        changes(dir, json)
+    }
+    private fun paths(json: JSONObject, key: String): Set<String> = json.optJSONArray(key)?.let { array ->
+        (0 until array.length()).map(array::getString).toSet()
+    }.orEmpty()
+
+    // A retained new child also requires its newly-created parent directories to survive.
+    private fun retained(entry: JSONObject, kept: Set<String>): Boolean {
+        val path = entry.getString("path")
+        return path in kept || (entry.isNull("before") && isDirectoryEntry(entry) && kept.any { it.startsWith("$path/") })
+    }
+
+    private fun changes(dir: File, json: JSONObject, selected: Set<String>? = null): List<AiCheckpointChange> {
         val entries = json.getJSONArray("entries")
+        val restored = paths(json, "restoredPaths")
+        val kept = paths(json, "keptPaths")
         fun text(e: JSONObject, key: String): String? {
             val meta = e.optJSONObject(key) ?: return null
             val hash = meta.getString("hash"); if (hash == "directory") return meta.getString("mode") + "\n"
@@ -253,9 +324,43 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
         fun mode(e: JSONObject, key: String): String? = e.optJSONObject(key)?.optString("mode")?.takeIf {
             it.matches(Regex("[r-][w-][x-][r-][w-][x-][r-][w-][x-]"))
         }
-        return (0 until entries.length()).map(entries::getJSONObject).filter(::changed).map {
-            AiCheckpointChange(it.getString("path"), text(it, "before"), text(it, "after"), isDirectoryEntry(it), mode(it, "before"), mode(it, "after"))
+        return (0 until entries.length()).map(entries::getJSONObject).filter {
+            changed(it) && (selected == null || it.getString("path") in selected)
+        }.map {
+            val path = it.getString("path")
+            val revision = hash("${json.getString("id")}:$it".toByteArray())
+            val retained = retained(it, kept)
+            AiCheckpointChange(path, text(it, "before"), text(it, "after"), isDirectoryEntry(it), mode(it, "before"), mode(it, "after"),
+                revision, path in restored || (json.optBoolean("restored") && !retained), retained)
         }
+    }
+
+    /** Merge exact reviewed lines, never fuzzy-match a patch against today's workspace. A keep
+     * moves the rollback baseline; a restore moves the expected current version. null = whole file. */
+    private fun hunkTarget(dir: File, entry: JSONObject, change: AiCheckpointChange, ids: Set<String>, keep: Boolean): Item? {
+        if (ids.isEmpty()) return null
+        val hunks = change.hunks()
+        require(ids.size <= hunks.size && hunks.count { it.id in ids } == ids.size) { "Stale hunk selection" }
+        val after = requireNotNull(change.after)
+        val merged = buildString {
+            var start = 0
+            for (hunk in hunks) {
+                append(after, start, hunk.offset)
+                append(if ((hunk.id in ids) == keep) hunk.after else hunk.before)
+                start = hunk.offset + hunk.after.length
+            }
+            append(after, start, after.length)
+        }
+        files.validateContent(merged)
+        val source = entry.getJSONObject(if (keep) "before" else "after")
+        val original = File(dir, source.getString("hash")).readBytes()
+        check(hash(original) == source.getString("hash"))
+        val bom = original.size >= 3 && original[0] == 0xEF.toByte() && original[1] == 0xBB.toByte() && original[2] == 0xBF.toByte()
+        val bytes = (if (bom) "\uFEFF$merged" else merged).toByteArray()
+        require(bytes.size <= EditorFileStore.MAX_BYTES)
+        val target = Item(bytes, source.getString("mode"))
+        val opposite = entry.getJSONObject(if (keep) "after" else "before")
+        return target.takeUnless { it.hash == opposite.getString("hash") && it.mode == opposite.getString("mode") }
     }
     private fun versionMatches(id: String, path: String, expected: JSONObject?): Boolean {
             val target = files.resolve(id, path)
@@ -271,6 +376,29 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
         val array = json.getJSONArray("entries")
         val entries = (0 until array.length()).map(array::getJSONObject).filter(::changed)
         val restored = json.optJSONArray("restoredPaths") ?: JSONArray()
+        // A partial text rollback changes the expected working version, not the original file.
+        // Never infer that a hunk completed from an arbitrary newer version of the same path.
+        json.optJSONObject("hunkStage")?.let { stage ->
+            val path = stage.getString("path")
+            val entry = entries.single { it.getString("path") == path }
+            val target = stage.getJSONObject("target")
+            val event = journal.records().firstOrNull { it.id == stage.getString("event") && it.checkpoint == checkpoint }
+            val applied = versionMatches(id, path, target)
+            if (applied) entry.put("after", target)
+            else check(versionMatches(id, path, entry.getJSONObject("after"))) { "File conflict: $path" }
+            if (event != null) {
+                val recorded = event.pendingPath.isEmpty()
+                if (recorded) check(applied)
+                else check(event.pendingPath == path && event.pendingBefore == target.toString())
+                val count = event.confirmed + if (applied && !recorded) 1 else 0
+                journal.save(event.copy(confirmed = count, status = if (count == event.total) "completed" else "partial",
+                    finished = System.currentTimeMillis(), pendingPath = "", pendingBefore = "", pendingAfter = "",
+                    paths = if (applied && !recorded) (event.paths + path.take(240)).takeLast(20) else event.paths))
+            }
+            json.remove("hunkStage")
+            writeManifest(dir, json)
+            return
+        }
         // A durable per-file intent closes the rename -> manifest progress crash window.
         val pending = journal.records().firstOrNull { it.checkpoint == checkpoint && it.pendingPath.isNotEmpty() }
         val interrupted = pending?.let { event -> entries.firstOrNull { e ->
@@ -284,9 +412,23 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
         }
     }
     fun restore(id: String, checkpoint: String, editorOpen: (String) -> Boolean): Int = restore(id, checkpoint, null, editorOpen)
-    fun restore(id: String, checkpoint: String, reviewed: AiCheckpointRecovery?, editorOpen: (String) -> Boolean): Int {
+    fun restore(id: String, checkpoint: String, reviewed: AiCheckpointRecovery?, editorOpen: (String) -> Boolean): Int =
+        synchronized(restoreLock) { restoreImpl(id, checkpoint, reviewed, null, false, editorOpen) }
+
+    /** Keep accepts selected edits into the rollback baseline without touching working files.
+     * A later full restore only reverts unresolved changes. Selection never includes directories. */
+    fun restoreSelected(id: String, checkpoint: String, selections: List<AiCheckpointSelection>, keep: Boolean = false,
+        reviewed: AiCheckpointRecovery? = null, editorOpen: (String) -> Boolean): Int = synchronized(restoreLock) {
+        require(selections.size in 1..500)
+        val selected = selections.associateBy { it.change.path }
+        require(selected.size == selections.size)
+        restoreImpl(id, checkpoint, reviewed, selected, keep, editorOpen)
+    }
+
+    private fun restoreImpl(id: String, checkpoint: String, reviewed: AiCheckpointRecovery?,
+        selected: Map<String, AiCheckpointSelection>?, keep: Boolean, editorOpen: (String) -> Boolean): Int {
         val dir = directory(id, checkpoint); val original = readManifest(dir)
-        require(!original.optBoolean("restored"))
+        require(original.getString("id") == checkpoint && !original.optBoolean("restored"))
         if (!original.getBoolean("sealed")) require(reviewed != null) { "Interrupted snapshot requires current-file review" }
         val json = if (reviewed == null) original else {
             require(reviewed.project == id && reviewed.checkpoint == checkpoint && !original.getBoolean("sealed"))
@@ -294,21 +436,28 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
             JSONObject(reviewed.manifest)
         }
         val all = json.getJSONArray("entries").let { a -> (0 until a.length()).map(a::getJSONObject) }
-        val changed = all.filter(::changed)
+        val journal = AiWorkspaceHistory(project(id)); journal.observeLegacy(list(id).filterNot { it.keptCount > 0 && it.restoredCount == 0 })
+        reconcileIntent(id, checkpoint, dir, json)
+        val restored = json.optJSONArray("restoredPaths") ?: JSONArray()
+        val done = (0 until restored.length()).map(restored::getString).toMutableSet()
+        val kept = paths(json, "keptPaths").toMutableSet()
+        val changed = all.filter { changed(it) && !retained(it, kept) }
         val stages = json.optJSONObject("directoryStages") ?: JSONObject()
+        if (selected != null) require(stages.keys().asSequence().all { it in done }) { "Finish staged directory restoration first" }
         // Mode changes needed to write children are journalled even if the task did not change that directory.
-        val parents = all.filter { e ->
+        val parents = if (selected != null) emptyList() else all.filter { e ->
             val path = e.getString("path"); val before = e.optJSONObject("before")
             isDirectory(before) && (stages.has(path) || (changed.any { it.getString("path").startsWith("$path/") } &&
                 (!Files.isDirectory(files.resolve(id, path).toPath(), NOFOLLOW_LINKS) ||
                     e.optJSONObject("after")?.optString("mode")?.let { it.length == 9 && (it[1] != 'w' || it[2] != 'x') } == true)))
         }
         val operations = (changed + parents).distinctBy { it.getString("path") }
-        val journal = AiWorkspaceHistory(project(id)); journal.observeLegacy(list(id))
-        reconcileIntent(id, checkpoint, dir, json)
-        val restored = json.optJSONArray("restoredPaths") ?: JSONArray()
-        val done = (0 until restored.length()).map(restored::getString).toSet()
-        val remaining = operations.filter { it.getString("path") !in done }
+        val remaining = operations.filter { e ->
+            val path = e.getString("path")
+            path !in done && (selected == null || path in selected)
+        }
+        if (selected != null) require(remaining.size == selected.size && remaining.none(::isDirectoryEntry))
+        fun allResolved() = changed.all { it.getString("path") in done || retained(it, kept) }
         val directories = remaining.filter { isDirectory(it.optJSONObject("before")) }
         val deleting = remaining.filter { it.isNull("before") }.map { it.getString("path") }.toSet()
         fun matches(entry: JSONObject) {
@@ -342,22 +491,68 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
             require(before == null || after == null || isDirectory(before) == isDirectory(after)) { "File/directory replacement requires manual review: $path" }
             matches(e)
             if (isDirectory(after) && before == null) removableDirectory(path)
-            if (before != null) parentAvailable(path)
+            if (before != null && !keep) parentAvailable(path)
             listOfNotNull(before, if (reviewed != null) after else null).filterNot(::isDirectory).forEach { meta ->
                 val digest = meta.getString("hash"); require(Regex("[a-f0-9]{64}").matches(digest))
                 check(hash(File(dir, digest).readBytes()) == digest)
             }
         }
-        var event = journal.begin(checkpoint, json.optString("conversation"), json.getInt("turn"), operations.size, done.size)
+        val partial = mutableMapOf<String, JSONObject>()
+        if (selected != null) {
+            val actual = changes(dir, json, selected.keys).associateBy { it.path }
+            for (entry in remaining) {
+                val path = entry.getString("path")
+                val change = actual.getValue(path)
+                val selection = selected.getValue(path)
+                require(change.selectable && change == selection.change) { "Stale file review" }
+                val target = hunkTarget(dir, entry, change, selection.hunks, keep) ?: continue
+                partial[path] = metadata(dir, target) as JSONObject
+            }
+            // The reviewed after-versions are frozen by the first decision, including after a crash.
+            json.put("selectionApplied", true).put("sealed", true)
+        }
+        if (keep) {
+            for (entry in remaining) {
+                matches(entry)
+                val path = entry.getString("path")
+                val target = partial[path]
+                if (target == null) kept.add(path) else entry.put("before", target)
+            }
+            json.put("keptPaths", JSONArray(kept)).put("restored", allResolved())
+            writeManifest(dir, json)
+            pruneBlobs(dir, json)
+            return remaining.size
+        }
+        var event = journal.begin(checkpoint, json.optString("conversation"), json.getInt("turn"),
+            if (selected == null) operations.size else remaining.size, if (selected == null) done.size else 0)
         fun intent(e: JSONObject) {
-            event = event.copy(pendingPath = e.getString("path"), pendingBefore = e.opt("before").toString(), pendingAfter = e.opt("after").toString())
+            val path = e.getString("path")
+            val target = partial[path]
+            event = event.copy(pendingPath = path, pendingBefore = (target ?: e.opt("before")).toString(), pendingAfter = e.opt("after").toString())
             journal.save(event)
+            if (target != null) {
+                json.put("hunkStage", JSONObject().put("event", event.id).put("path", path).put("target", target))
+                writeManifest(dir, json)
+            }
         }
         fun confirmed(e: JSONObject) {
             val path = e.getString("path")
-            restored.put(path); json.put("restoredPaths", restored); writeManifest(dir, json)
-            event = event.copy(confirmed = restored.length(), pendingPath = "", pendingBefore = "", pendingAfter = "", paths = (event.paths + path.take(240)).takeLast(20))
-            journal.save(event)
+            val target = partial[path]
+            val receipt = event.copy(confirmed = event.confirmed + 1, pendingPath = "", pendingBefore = "", pendingAfter = "",
+                paths = (event.paths + path.take(240)).takeLast(20))
+            if (target == null) {
+                restored.put(path); done.add(path); json.put("restoredPaths", restored)
+                writeManifest(dir, json)
+                journal.save(receipt)
+            } else {
+                // Keep the on-disk stage until the journal acknowledges the rename. Recovery
+                // checks pendingPath so a crash between these writes cannot double-count it.
+                journal.save(receipt)
+                event = receipt
+                e.put("after", target); json.remove("hunkStage")
+                writeManifest(dir, json)
+            }
+            event = receipt
         }
         try {
             // Reviewed after versions survive a kill during the first restoration.
@@ -379,8 +574,8 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
             }
             remaining.filterNot(::isDirectoryEntry).forEach { e ->
                 matches(e); intent(e)
-                val path = e.getString("path"); val target = files.resolve(id, path); val before = e.optJSONObject("before")
-                if (before == null) Files.delete(target.toPath()) else {
+                val path = e.getString("path"); val target = files.resolve(id, path); val before = partial[path] ?: e.optJSONObject("before")
+                if (before == null) { matches(e); Files.delete(target.toPath()) } else {
                     val digest = before.getString("hash"); val bytes = File(dir, digest).readBytes(); check(hash(bytes) == digest)
                     check(target.parentFile.isDirectory) { "Missing parent: $path" }
                     val tmp = Files.createTempFile(target.parentFile.toPath(), ".zakocoder-restore-", ".tmp")
@@ -405,7 +600,8 @@ class AiCheckpoints(private val base: File, private val root: (String) -> File) 
                 Files.setPosixFilePermissions(files.resolve(id, e.getString("path")).toPath(), PosixFilePermissions.fromString(e.getJSONObject("before").getString("mode")))
                 confirmed(e)
             }
-            json.put("restored", true); writeManifest(dir, json)
+            json.put("restored", allResolved()); writeManifest(dir, json)
+            if (selected != null) pruneBlobs(dir, json)
             journal.save(event.copy(status = "completed", finished = System.currentTimeMillis()))
             return remaining.size
         } catch (error: Exception) {

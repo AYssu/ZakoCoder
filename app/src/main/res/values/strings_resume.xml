@@ -1,0 +1,7 @@
+<resources>
+    <string name="ai_resume_task">从断点继续</string>
+    <string name="ai_resume_uncertain">有操作可能已经执行。继续后会要求助手先核对实际结果。</string>
+    <string name="ai_resume_owner">模型或服务配置已改变，请切回原配置再从断点继续。</string>
+    <string name="ai_selection_kept">已保留所选变更。</string>
+    <string name="ai_auto_check_reason">根据当前项目的构建与测试配置，验证本轮源码变更。</string>
+</resources>
