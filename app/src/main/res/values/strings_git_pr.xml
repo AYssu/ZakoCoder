@@ -1,0 +1,8 @@
+<resources>
+    <string name="git_pr_title">GitHub 合并请求</string>
+    <string name="git_pr_help">远端分支：%1$s。请先推送分支，再前往 GitHub 选择目标分支并确认创建。</string>
+    <string name="git_pr_current">查看当前分支的 PR</string>
+    <string name="git_pr_list">查看仓库全部 PR</string>
+    <string name="git_pr_create">前往 GitHub 创建 PR</string>
+    <string name="git_pr_open_failed">无法打开 GitHub，请检查浏览器。</string>
+</resources>

@@ -54,6 +54,11 @@ internal fun GitWorkflowContent(state: GitState, close: () -> Unit, actions: Git
     val tracksSelectedRemote = state.tracksRemote(remote)
     val remoteBranch = state.destinationBranch(remote)
     val destination = selectedRemote?.let { it.url + "\n" + "refs/heads/$remoteBranch" }.orEmpty()
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
+    val review = remember(selectedRemote?.url, remoteBranch, state.detached) {
+        if (state.detached) null else selectedRemote?.let { dev.zakocoder.app.git.gitPullRequestLinks(it.url, remoteBranch) }
+    }
+    var openFailed by remember(review) { mutableStateOf(false) }
     val ready = state.repository && state.statusKnown && !state.busy && !state.limited
     val networkReady = ready && remote.isNotBlank() && !state.merging
     AiFullScreen(stringResource(R.string.git_title), close) {
@@ -108,6 +113,14 @@ internal fun GitWorkflowContent(state: GitState, close: () -> Unit, actions: Git
                         GitAction(stringResource(R.string.git_workflow_fetch), networkReady, Modifier.weight(1f)) { actions.fetch(remote) }
                         GitAction(stringResource(R.string.git_workflow_pull), networkReady && !state.detached, Modifier.weight(1f)) { dialog = "pull" }
                         GitAction(stringResource(R.string.git_workflow_push), networkReady && !state.detached, Modifier.weight(1f)) { dialog = "push" }
+                    }
+                    if (review != null) {
+                        WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { dialog = "pull-requests" }, enabled = ready) {
+                            WorkbenchIcon(Glyph.History, Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.git_pr_title))
+                        }
+                        if (openFailed) Text(stringResource(R.string.git_pr_open_failed), color = MaterialTheme.colorScheme.error)
                     }
                     if (selectedRemote?.url?.startsWith("https://") == true) actions.credentials?.let { credentials -> WorkbenchTextButton(onClick = { credentials(selectedRemote.url) }, enabled = !state.busy) { Text(stringResource(R.string.git_workflow_credentials)) } }
                     else if (selectedRemote != null) Text(stringResource(R.string.git_workflow_ssh_credentials), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -178,6 +191,21 @@ internal fun GitWorkflowContent(state: GitState, close: () -> Unit, actions: Git
         }
     }
     when (dialog) {
+        "pull-requests" -> if (review != null) WorkbenchSheet(stringResource(R.string.git_pr_title), { dialog = "" }) {
+            val finish = LocalWorkbenchSheetAction.current
+            Text(stringResource(R.string.git_pr_help, remoteBranch), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            listOf(R.string.git_pr_current to review.current, R.string.git_pr_list to review.list,
+                R.string.git_pr_create to review.create).forEach { (label, url) ->
+                WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
+                    finish {
+                        openFailed = try { browser.openUri(url); false }
+                        catch (_: IllegalArgumentException) { true }
+                        catch (_: android.content.ActivityNotFoundException) { true }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(label)) }
+            }
+        }
         "branches" -> GitBranchesSheet(state, actions, dismiss = { dialog = "" }, merge = { target = it; dialog = "merge" })
         "remotes" -> WorkbenchSheet(stringResource(R.string.git_workflow_remote), { dialog = "" }) {
             state.remotes.forEach { value -> SelectablePanel(value.name == remote, { remote = value.name; dialog = "" }) {
