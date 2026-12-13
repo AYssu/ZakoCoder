@@ -8,11 +8,19 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import okhttp3.mockwebserver.MockResponse
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class AiDeliveryDeviceTest {
-    @Test(timeout = 90000) fun verifiedWriteThenResumeDoesNotReplayCommands() = runBlocking {
+    @Test(timeout = 90000) fun verifiedWriteThenResumeDoesNotReplayCommands() = resumeAfterWrite(true)
+
+    @Test(timeout = 90000) fun interruptedWriteResumesAndReopensWithoutAutomaticChecks() = resumeAfterWrite(false)
+
+    @Test(timeout = 90000) fun restoredSampleRetainsEvidenceAndSkillSnapshot() = resumeAfterWrite(false, sampled = true)
+
+    private fun resumeAfterWrite(verify: Boolean, sampled: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         AiDeviceTest.Fixture(context).use { f ->
             val root = File(f.root, "project").apply { mkdirs() }
@@ -33,26 +41,52 @@ class AiDeliveryDeviceTest {
             }
             val ai = load()
             f.enqueue(calls = listOf(AiCall("write", "write_file", """{"path":"example.js","content":"export const x=1"}""")))
-            f.enqueue("Initial report")
+            if (verify) f.enqueue("Initial report")
             f.server.enqueue(MockResponse().setResponseCode(503))
-            withContext(Dispatchers.Main) { ai.setAutoVerify(true); assertTrue(ai.send("Implement and test")) }
+            withContext(Dispatchers.Main) { ai.setAutoVerify(verify); assertTrue(ai.send("Implement and test")) }
             withTimeout(30000) { while (ai.state.value.active) delay(25) }
-            assertEquals(ai.state.value.error, 1, calls.get())
+            val expectedChecks = if (verify) 1 else 0
+            assertEquals(ai.state.value.error, expectedChecks, calls.get())
             assertEquals(AiPhase.Failed, ai.state.value.phase)
+            if (sampled) {
+                // A compacted request can fail after saving a state sample behind the last tool result.
+                val interrupted = requireNotNull(f.history.load("delivery").state)
+                val saved = requireNotNull(interrupted.resumePoint)
+                val messages = JSONArray(saved.messages)
+                val sample = AiContextCache().apply {
+                    retainSkillResources(JSONArray().put(JSONObject().put("skill_path", "example/SKILL.md")
+                        .put("resource", "SKILL.md").put("content", "Saved skill guidance")))
+                    update("verification", "Existing verification evidence")
+                }.snapshotMessage()
+                assertEquals("tool", messages.getJSONObject(messages.length() - 1).getString("role"))
+                val point = AiTaskResume.capture(messages.put(sample), saved.turnStart, saved.turn, saved.project,
+                    saved.conversation, saved.owner, saved.userRequest, saved.readOnly)
+                f.history.save("delivery", interrupted.copy(resumePoint = requireNotNull(point)))
+            }
             val restored = load()
             val before = restored.state.value
             assertNotNull(before.resumePoint)
-            assertTrue(before.autoVerify)
-            assertEquals(AiVerificationStatus.Passed, aiVerification(before).tests)
+            assertEquals(verify, before.autoVerify)
+            if (verify) assertEquals(AiVerificationStatus.Passed, aiVerification(before).tests)
             f.enqueue("Verified and finished")
             withContext(Dispatchers.Main) { assertTrue(restored.resumeInterrupted()) }
             withTimeout(30000) { while (restored.state.value.active) delay(25) }
             assertEquals(restored.state.value.error, AiPhase.Completed, restored.state.value.phase)
-            assertEquals(1, calls.get())
+            assertEquals(expectedChecks, calls.get())
             assertEquals(1, restored.state.value.turn)
             val final = f.history.load("delivery").state!!
             assertNull(final.resumePoint)
-            assertTrue(final.contextTurns.last().contains("1 passed"))
+            if (verify) assertTrue(final.contextTurns.last().contains("1 passed"))
+            assertTrue(final.contextTurns.last().contains("Verified and finished"))
+            if (sampled) {
+                val turn = JSONArray(final.contextTurns.last())
+                val sample = turn.getJSONObject(turn.length() - 2)
+                assertEquals("tool", turn.getJSONObject(turn.length() - 3).getString("role"))
+                assertTrue(sample.getString("content").contains("Existing verification evidence"))
+                assertTrue(sample.getString("content").contains("SECTION resume"))
+                assertEquals("Saved skill guidance", sample.getJSONArray(AI_SKILL_SNAPSHOT).getJSONObject(0).getString("content"))
+            }
+            assertEquals(1, final.events.count { it.tool == AiTool.WriteFile })
             assertEquals("export const x=1", File(root, "example.js").readText())
         }
     }

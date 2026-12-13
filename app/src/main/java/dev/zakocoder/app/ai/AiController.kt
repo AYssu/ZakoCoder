@@ -1904,6 +1904,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             skillMessageIndex = null
             updateEvent(question.eventId) { it.copy(status = AiToolStatus.Succeeded, output = result, finished = now()) }
         }
+        var resumedTail: JSONObject? = null
         if (resume != null) {
             val system = messages.getJSONObject(0)
             messages = withContext(Dispatchers.Default) {
@@ -1911,6 +1912,12 @@ class AiController(private val context: Context, root: (String) -> File, private
                 JSONArray().put(system).also { result -> repeat(saved.length()) { result.put(saved.getJSONObject(it)) } }
             }
             turnStart = resume.turnStart + 1
+            skillSession?.restore(messages, currentCoroutineContext(), turnStart)
+            skillSession?.let { dynamicContext.retainSkillResources(it.resources()) }
+            // Never conflate the original user prompt with generated state, even if it quotes the marker.
+            if (messages.length() > turnStart + 1 && messages.optJSONObject(messages.length() - 2)?.let {
+                    it.optString("role") == "tool" || it.optBoolean("zako_steering") || agentEvidence(it)
+                } == true) resumedTail = messages.getJSONObject(messages.length() - 1)
             skillMessageIndex = null
             dynamicContext.update("resume", resume.guidance + "\n" + metadata())
         }
@@ -2136,7 +2143,8 @@ class AiController(private val context: Context, root: (String) -> File, private
                 refreshRules(emptyList())
                 // Only append after every call in the preceding assistant batch has a tool result.
                 // Never rewrite the early rule/skill/project message: it is a stable cache prefix.
-                dynamicContext.nextMessage()?.let(messages::put)
+                dynamicContext.nextMessage()?.let { appendContextUpdate(messages, it, resumedTail) }
+                resumedTail = null
                 // Capture availability and mode on Main. Each request gets independent wire
                 // objects; neither the worker nor transport can mutate the registry catalog.
                 val schemaScreen = available(CapabilityPackage.Screen)

@@ -639,11 +639,8 @@ open class AiHistoryStore(private val directory: File) {
                     "user" -> {
                         // App-generated dynamic evidence is appended only after a complete tool
                         // batch. Ordinary user turns keep the original pre-assistant ordering.
-                        fun update(item: JSONObject) = item.optString("role") == "user" &&
-                            item.optString("content").startsWith(AI_CONTEXT_UPDATE) &&
-                            item.keys().asSequence().toSet() in setOf(setOf("role", "content"), setOf("role", "content", AI_SKILL_SNAPSHOT))
-                        val stateUpdate = update(message) && turn.getJSONObject(messageIndex - 1).let { previous ->
-                            previous.optString("role") == "tool" || steeringMessage(previous) || agentEvidence(previous) || update(previous)
+                        val stateUpdate = isContextUpdate(message) && turn.getJSONObject(messageIndex - 1).let { previous ->
+                            previous.optString("role") == "tool" || steeringMessage(previous) || agentEvidence(previous)
                         }
                         require(pending.isEmpty() && (!seenAssistant || stateUpdate || steering || agentEvidence(message)))
                     }
