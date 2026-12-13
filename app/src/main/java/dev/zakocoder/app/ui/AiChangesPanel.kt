@@ -253,11 +253,7 @@ internal fun AiChangesPanel(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.ai_file_changes_title), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Normal)
             if (selectedTurn > 0) Box {
-                WorkbenchTextButton(onClick = { turnMenu = true }) { Text(stringResource(R.string.project_validation_turn, selectedTurn)) }
-                DropdownMenu(turnMenu, { turnMenu = false }) {
-                    turns.forEach { turn -> DropdownMenuItem(text = { Text(stringResource(R.string.project_validation_turn, turn)) },
-                        onClick = { selectedTurn = turn; turnMenu = false }) }
-                }
+                WorkbenchTurnMenu(turns, selectedTurn, turnMenu, { turnMenu = it }) { selectedTurn = it }
             }
         }
         Text(state.timeline.firstOrNull { it.turn == selectedTurn && it.role == AiRole.User }?.text

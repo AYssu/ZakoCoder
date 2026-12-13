@@ -263,7 +263,14 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                 if (project == null) WorkbenchSecondaryButton(onClick = onProjects) { Text(stringResource(R.string.ai_select_project_first)) }
                 else if (!state.configured) WorkbenchSecondaryButton(onClick = onModels) { Text(stringResource(R.string.ai_models_add_first)) }
             } }
-            itemsIndexed(displayActivity.entries, key = { _, entry -> entry.id }) { index, entry ->
+            itemsIndexed(displayActivity.entries, key = { _, entry -> entry.id }, contentType = { _, entry ->
+                when {
+                    entry.id in displayActivity.tools -> "tool-group"
+                    entry.id in displayActivity.preparation -> "preparation"
+                    entry.toolId != null -> "tool"
+                    else -> entry.role.name
+                }
+            }) { index, entry ->
                 val animateOnMount = remember(entry.id) { entryAnimations.consume(entry.id) }
                 Column(Modifier.fillMaxWidth().testTag("ai-message-${entry.id}").background(if (highlightedEntry == entry.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .35f) else androidx.compose.ui.graphics.Color.Transparent).animateItem(fadeInSpec = if (entry.toolId != null || displayActivity.tools.containsKey(entry.id) || entry.role == AiRole.Assistant) null else androidx.compose.animation.core.tween(180),
                     placementSpec = if (state.active && entry.turn == state.turn) null else androidx.compose.animation.core.tween(220), fadeOutSpec = null)) {

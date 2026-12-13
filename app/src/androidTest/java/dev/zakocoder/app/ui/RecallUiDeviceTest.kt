@@ -101,7 +101,7 @@ class RecallUiDeviceTest {
                 ui.await("Semantic mode is available") { ui.has(R.string.recall_semantic) && ui.has(R.string.conversation_search_hint) }
                 ui.setField(R.string.conversation_search_query, query)
                 ui.await("Exact search cannot find a translated term") { ui.has(R.string.conversation_search_empty) }
-                ui.toggleOnlyControl()
+                ui.click(R.string.recall_semantic)
                 ui.await("Semantic mode recalls the assistant body without a literal match") {
                     ui.has(body) && ui.has(context.getString(R.string.conversation_search_results, 1))
                 }

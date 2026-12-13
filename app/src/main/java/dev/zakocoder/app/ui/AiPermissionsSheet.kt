@@ -191,13 +191,14 @@ internal fun AiComposerPermissionButton(
     val label = stringResource(permissionModeLabel(preset))
     val state = stringResource(R.string.ai_permission_current, label, overridesCount)
     val tint = permissionModeTint(preset)
-    TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(0.dp),
+    val open = rememberWorkbenchClickFeedback(onClick)
+    WorkbenchTextButton(onClick = open, enabled = enabled, contentPadding = PaddingValues(0.dp),
         modifier = modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clearAndSetSemantics {
             contentDescription = label
             stateDescription = state
             role = Role.Button
             if (!enabled) disabled()
-            onClick { if (enabled) { onClick(); true } else false }
+            onClick { if (enabled) { open(); true } else false }
         }) {
             Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -221,11 +222,15 @@ private fun PermissionRow(title: String, choice: AiPermission?, effective: AiPer
             if (effective != null) Text(stringResource(R.string.ai_effective_rule, stringResource(effective.label)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box {
-            TextButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.semantics { contentDescription = permissionDescription }) { Text(stringResource(choice?.label ?: R.string.ai_follow_default), fontSize = 10.sp) }
-            DropdownMenu(menu, { menu = false }) {
-                if (effective != null) DropdownMenuItem(text = { Text(stringResource(R.string.ai_follow_default)) }, onClick = { menu = false; update(null) })
-                AiPermission.entries.forEach { permission -> DropdownMenuItem(text = { Text(stringResource(permission.label)) }, onClick = { menu = false; update(permission) }) }
-            }
+            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { menu = true }, enabled = enabled, modifier = Modifier.semantics { contentDescription = permissionDescription }) { Text(stringResource(choice?.label ?: R.string.ai_follow_default), fontSize = 10.sp) }
+            val follow = stringResource(R.string.ai_follow_default)
+            val labels = AiPermission.entries.map { stringResource(it.label) }
+            WorkbenchActionMenu(menu, { menu = false }, buildList {
+                if (effective != null) add(top.yukonga.miuix.kmp.basic.DropdownItem(text = follow, onClick = { update(null) }))
+                AiPermission.entries.forEachIndexed { i, permission ->
+                    add(top.yukonga.miuix.kmp.basic.DropdownItem(text = labels[i], onClick = { update(permission) }))
+                }
+            })
         }
     }
 }

@@ -245,10 +245,7 @@ internal fun AiValidationPanel(workbench: Workbench, modifier: Modifier = Modifi
             CopyHelp(stringResource(R.string.project_validation_help_title), stringResource(R.string.project_validation_help_details))
             UnsavedValidationNotice(unsavedFiles)
             if (turns.size > 1) Box {
-                WorkbenchTextButton(onClick = { turnMenu = true }) { Text(stringResource(R.string.project_validation_turn, selectedTurn)) }
-                DropdownMenu(turnMenu, { turnMenu = false }) { turns.forEach { turn ->
-                    DropdownMenuItem(text = { Text(stringResource(R.string.project_validation_turn, turn)) }, onClick = { selectedTurn = turn; turnMenu = false })
-                } }
+                WorkbenchTurnMenu(turns, selectedTurn, turnMenu, { turnMenu = it }) { selectedTurn = it }
             }
             WorkbenchSecondaryButton(onClick = { onCommands(selectedTurn) }, enabled = ai.projectId != null) { Text(stringResource(R.string.project_validation_commands)) }
             SourceEvidenceControls(tasks, ai.active, workbench.projectTasks::refreshEvidence)

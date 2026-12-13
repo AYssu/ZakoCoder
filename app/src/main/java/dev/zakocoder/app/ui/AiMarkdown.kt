@@ -138,12 +138,12 @@ internal fun AiMarkdown(
             }
         }
         if (selected && heldDocument != null && text.length != heldLength) {
-            TextButton(onClick = { selection.clear(); heldDocument = null; readingInteraction() }) {
+            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { selection.clear(); heldDocument = null; readingInteraction() }) {
                 Text(stringResource(R.string.ai_latest))
             }
         }
         if (sourceLimited) {
-            TextButton(onClick = { onReadingInteraction(); fullTextLength = text.length }) { Text(stringResource(R.string.ai_full_text_open)) }
+            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { onReadingInteraction(); fullTextLength = text.length }) { Text(stringResource(R.string.ai_full_text_open)) }
         }
     }
     fullTextLength?.let { length ->
@@ -301,7 +301,7 @@ private fun CodeBlock(code: String, language: String, streaming: Boolean, source
                     Text(preview.text.trimEnd('\n'), Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 20.sp, softWrap = false)
                 }
-                IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.size(48.dp)) {
+                WorkbenchIconButton(onClick = rememberWorkbenchClickFeedback { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.size(48.dp)) {
                     WorkbenchIcon(Glyph.Copy, Modifier.size(18.dp), description = stringResource(R.string.ai_copy_code))
                 }
             }
@@ -313,7 +313,7 @@ private fun CodeBlock(code: String, language: String, streaming: Boolean, source
                     if (collapsed.limited) Text(stringResource(R.string.ai_reading_code_lines, preview.totalLines),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text(stringResource(if (sourceLimited) R.string.ai_reading_code_copy_preview else R.string.ai_copy_code), fontSize = 11.sp) }
+                WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text(stringResource(if (sourceLimited) R.string.ai_reading_code_copy_preview else R.string.ai_copy_code), fontSize = 11.sp) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ArrivalText(preview.text, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 20.sp, softWrap = false)
@@ -325,10 +325,10 @@ private fun CodeBlock(code: String, language: String, streaming: Boolean, source
                     if (preview.limited) Text(stringResource(if (sourceLimited) R.string.ai_reading_code_partial_lines else R.string.ai_reading_code_preview, preview.lines, preview.totalLines),
                         Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { onReadingInteraction(); expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { onReadingInteraction(); expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(stringResource(if (expanded) R.string.ai_reading_code_collapse else R.string.ai_reading_code_expand))
                         }
-                        if (expanded && preview.limited) TextButton(onClick = { onReadingInteraction(); fullText = code }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        if (expanded && preview.limited) WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { onReadingInteraction(); fullText = code }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(stringResource(if (sourceLimited) R.string.ai_reading_code_open_preview else R.string.ai_reading_code_full))
                         }
                     }

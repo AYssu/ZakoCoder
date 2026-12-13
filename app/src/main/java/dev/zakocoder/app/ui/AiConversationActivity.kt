@@ -99,22 +99,29 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
             it.tool != null && it.tool != AiTool.AskUser && entry.text.isEmpty() &&
             entry.reasoning.isEmpty() && !entry.reasoningTruncated
     }
+    // Traverse only the current group. Copying every remaining suffix on each streamed
+    // frame made an alternating assistant/tool history quadratic in the number of rows.
+    fun consecutive(start: Int, match: (AiEntry) -> Boolean): List<AiEntry> {
+        var end = start
+        while (end < timeline.size && match(timeline[end])) end++
+        return timeline.subList(start, end)
+    }
     while (index < timeline.size) {
         val first = timeline[index]
         entries += first
         if (first.role == AiRole.Notice && first.toolId == null && first.text in preparationTexts) {
-            val run = timeline.drop(index).takeWhile {
+            val run = consecutive(index) {
                 it.turn == first.turn && it.role == AiRole.Notice && it.toolId == null && it.text in preparationTexts
             }
             notices[first.id] = run
             index += run.size
-            val completed = timeline.drop(index).takeWhile { it.turn == first.turn && completedTool(it) != null }
+            val completed = consecutive(index) { it.turn == first.turn && completedTool(it) != null }
             if (completed.isNotEmpty()) {
                 groups[first.id] = completed.map { requireNotNull(completedTool(it)) }
                 index += completed.size
             }
         } else if (completedTool(first) != null) {
-            val run = timeline.drop(index).takeWhile { it.turn == first.turn && completedTool(it) != null }
+            val run = consecutive(index) { it.turn == first.turn && completedTool(it) != null }
             groups[first.id] = run.map { requireNotNull(completedTool(it)) }
             index += run.size
         } else index++
@@ -125,7 +132,8 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
     entries.forEachIndexed { position, preparation ->
         val details = notices[preparation.id] ?: return@forEachIndexed
         if (groups.containsKey(preparation.id)) return@forEachIndexed
-        for (next in entries.drop(position + 1)) {
+        for (nextIndex in position + 1 until entries.size) {
+            val next = entries[nextIndex]
             if (next.turn != preparation.turn) break
             if (groups.containsKey(next.id)) {
                 notices[next.id] = details + notices[next.id].orEmpty()

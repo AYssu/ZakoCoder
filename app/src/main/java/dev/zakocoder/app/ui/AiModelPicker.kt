@@ -60,7 +60,7 @@ internal fun AiModelPickerContent(state: AiModelsState, locked: Boolean,
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.error.isNotEmpty()) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(state.error, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { if (!dismissing) onRetry() }, enabled = !state.loading && !state.saving) { Text(stringResource(R.string.editor_retry)) }
+            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { if (!dismissing) onRetry() }, enabled = !state.loading && !state.saving) { Text(stringResource(R.string.editor_retry)) }
         }
         key(active?.id) {
             // Initialize once per opening/profile. Selecting or saving must not reset a user's scroll.
@@ -79,7 +79,7 @@ internal fun AiModelPickerContent(state: AiModelsState, locked: Boolean,
         if (active != null) ReasoningStrengthSlider(active, editable) { thinking, effort ->
             if (!dismissing) onReasoning(active.id, thinking, effort)
         }
-        TextButton(onClick = { if (!dismissing) onManage() }, enabled = !locked, modifier = Modifier.fillMaxWidth()) {
+        WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { if (!dismissing) onManage() }, enabled = !locked, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.ai_manage_models), fontSize = 12.sp)
         }
     }
