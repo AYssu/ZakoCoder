@@ -22,6 +22,18 @@ class SigningSelectionTest(unittest.TestCase):
         self.assertEqual(self.debug, result[0])
         self.assertEqual('debug-reused-for-beta', result[-1])
 
+    def test_actions_backup_precedes_machine_debug_but_never_overrides_release(self):
+        actions = self.root / '.local/signing/github-actions-debug.keystore'
+        actions.parent.mkdir(parents=True)
+        actions.touch()
+        self.assertEqual(actions, self.config()[0])
+        with self.assertRaises(ValueError):
+            self.config({'ZAKOCODER_RELEASE_KEY_ALIAS': 'partial'})
+        custom = actions.with_name('release.jks')
+        custom.touch()
+        env = {'ZAKOCODER_RELEASE_' + key: 'fixture' for key in ('KEY_ALIAS', 'STORE_PASSWORD', 'KEY_PASSWORD')}
+        self.assertEqual(custom, self.config(env)[0])
+
     def test_present_release_never_silently_falls_back(self):
         custom = self.root / '.local/signing/release.jks'
         custom.parent.mkdir(parents=True)

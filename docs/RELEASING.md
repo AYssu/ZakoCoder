@@ -43,13 +43,19 @@ CI 仍强制从源码重建两种 ABI 的 PRoot / loader 并比对锁定摘要�
 
 本地可指定 `-PdistributionEdition=lite|full`（默认 Lite）与 `-PcompatibilityAbis=arm64-v8a|x86_64`，保留 `:app:assembleDebug` / `:app:assembleRelease` 任务名。Full 构建首次需要获取校验后的 Ubuntu 包；离线缓存存在时复用。构建参数为 `-PbetaRelease=true -PbetaVersion=<解析后的完整版本> -PbetaVersionCode=<本次递增编号>`，未签名输出为后续签名的输入；不在 Gradle 中保存密钥。完整步骤以 [publish-beta.yml](../.github/workflows/publish-beta.yml) 和 `app/build.gradle.kts` 为准。
 
+### 本地覆盖安装
+
+维护机在忽略目录 `.local/signing/github-actions-debug.keystore` 已有同一份 CI Debug 签名备份时，普通 `:app:assembleDebug` 自动使用它。没有备份时沿用 Android 本机 Debug 签名。`-PlocalSigning=actions` 要求备份可用，缺失或无效直接报错；`-PlocalSigning=android` 用于继续覆盖原先使用本机 Android Debug 签名的安装。运行时验收包和 CI 不自动使用本地备份。
+
+本地 Release 使用上面的显式版本参数并加 `-PlocalSigning=actions` 可直接生成同证书的 `app-release.apk`；未传该选项时仍生成未签名 APK，交给签名脚本。GitHub 发布流程保持单独签名。不要将签名文件加入版本库。换机器或正式版更换证书后，使用 `apksigner verify --print-certs` 对比实际 APK 的证书 SHA-256，并核对包名与 versionCode；旧签名不会因修改构建参数自动迁移。
+
 ### 发布签名
 
 默认只需要已有的 `ZAKOCODER_DEBUG_KEYSTORE_BASE64`，内容为 CI 专用 Debug keystore 的 Base64；使用 `androiddebugkey` 别名和 Android 默认 Debug 口令。发布包的构建类型仍是 **Release + R8，`debuggable=false`**。默认复用 Debug 证书时，公开构建记录必须明确说明，不将其描述为正式长期签名。
 
 可选签名有两个入口：
 
-- **本地**：预留忽略路径 `.local/signing/release.jks`，也可用 `ZAKOCODER_RELEASE_KEYSTORE` 指定路径；由 `scripts/sign_beta_apk.py` 的 `--apk`、`--output`、`--apksigner`、`--zipalign` 传入文件与工具。密钥不存在时使用默认 Debug 签名；指定密钥存在时，必须同时提供 `ZAKOCODER_RELEASE_STORE_PASSWORD`、`ZAKOCODER_RELEASE_KEY_ALIAS`、`ZAKOCODER_RELEASE_KEY_PASSWORD`。配置不全或签名失败直接报错，不静默回退。
+- **本地**：预留忽略路径 `.local/signing/release.jks`，也可用 `ZAKOCODER_RELEASE_KEYSTORE` 指定路径；由 `scripts/sign_beta_apk.py` 的 `--apk`、`--output`、`--apksigner`、`--zipalign` 传入文件与工具。未配置自定义签名时优先使用上述 Actions 备份，其次使用本机已有 Debug 签名；指定密钥存在时，必须同时提供 `ZAKOCODER_RELEASE_STORE_PASSWORD`、`ZAKOCODER_RELEASE_KEY_ALIAS`、`ZAKOCODER_RELEASE_KEY_PASSWORD`。配置不全或签名失败直接报错，不静默回退。
 - **CI**：可选完整配置 `ZAKOCODER_RELEASE_KEYSTORE_BASE64`、`ZAKOCODER_RELEASE_STORE_PASSWORD`、`ZAKOCODER_RELEASE_KEY_ALIAS`、`ZAKOCODER_RELEASE_KEY_PASSWORD` 四个 Secrets，整组存在时优先使用；均未配置则沿用已有 Debug Secret，部分配置必须报错，避免意外换签名。
 
 CI 签名材料只在 Secrets 和临时 runner 中使用，不写入聊天、Issue、PR、源码、缓存或制品。工作流校验最终证书，公开证书 SHA-256，并在结束时删除 keystore。CI Debug 密钥仍需保留仓库外备份；更换 Secret 会改变后续签名，Secret 本身不是备份。
