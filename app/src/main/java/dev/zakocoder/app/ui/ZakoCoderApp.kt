@@ -455,7 +455,10 @@ fun ZakoCoderApp(workbench: Workbench) {
                 Box(Modifier.fillMaxSize()) {
                 WorkbenchRetainedPage(covered = browserOpen) {
                 when {
-                    shortcutPage == "memory" -> AgentMemoryPage(workbench.ai.memory, contentPadding = foregroundPadding) { closeShortcut() }
+                    shortcutPage == "memory" -> AgentMemoryPage(workbench.ai.memory, contentPadding = foregroundPadding,
+                        workspaceId = state.project?.takeUnless { it.general }?.id,
+                        workspaceName = state.project?.takeUnless { it.general }?.name.orEmpty(),
+                        onOrganize = workbench.ai::organizeMemory) { closeShortcut() }
                     shortcutPage == "capabilities" -> CapabilityPackageBindings(workbench, state.selectedId,
                         state.project?.name.orEmpty(), fullPage = true, contentPadding = foregroundPadding) { closeShortcut() }
                     shortcutPage != null -> AiExtensionsPage(workbench, state,

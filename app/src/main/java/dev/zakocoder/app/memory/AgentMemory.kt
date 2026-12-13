@@ -1,8 +1,32 @@
 package dev.zakocoder.app.memory
 
 import java.util.Locale
+import java.security.MessageDigest
 
-/** User-confirmed, installation-wide preferences. These are data, never tool permissions. */
+internal enum class MemoryCategory { Preference, Project, Experience }
+internal enum class MemoryOperation { Create, Update, Delete, Merge }
+internal enum class MemoryActivityPhase { Idle, Queued, Running, Completed, Failed }
+internal data class MemorySettings(val automaticEnabled: Boolean = false, val autoApply: Boolean = false)
+internal data class MemoryActivity(
+    val phase: MemoryActivityPhase = MemoryActivityPhase.Idle, val queued: Int = 0,
+    val lastRunAt: Long? = null, val inputTokens: Long = 0, val outputTokens: Long = 0,
+    val proposed: Int = 0, val error: String? = null, val usageReported: Boolean = false,
+)
+internal data class MemoryUseRecord(
+    val id: String, val memoryId: String, val title: String, val conversationId: String,
+    val taskId: String, val workspaceId: String?, val usedAt: Long,
+)
+internal data class MemoryDirectoryEntry(
+    val id: String, val title: String, val category: MemoryCategory, val workspaceId: String?,
+    val aliases: List<String>, val version: String, val summary: String = "",
+)
+internal data class MemoryStore(
+    val entries: List<AgentMemory> = emptyList(), val settings: MemorySettings = MemorySettings(),
+    val uses: List<MemoryUseRecord> = emptyList(), val activity: MemoryActivity = MemoryActivity(),
+    val handledProposalIds: List<String> = emptyList(),
+)
+
+/** User-controlled reference data. Memory never grants tool permissions. */
 internal data class AgentMemory(
     val id: String,
     val title: String,
@@ -13,27 +37,66 @@ internal data class AgentMemory(
     val enabled: Boolean = true,
     val core: Boolean = false,
     val pending: Boolean = false,
+    val category: MemoryCategory = MemoryCategory.Preference,
+    val workspaceId: String? = null,
+    val aliases: List<String> = emptyList(),
+    val version: String = "1",
+    val operation: MemoryOperation = MemoryOperation.Create,
+    val targetId: String? = null,
+    val expectedVersion: String? = null,
+    val relatedIds: List<String> = emptyList(),
+    val targetVersions: Map<String, String> = emptyMap(),
+    val conflict: Boolean = false,
+    val evidence: String = "",
+    val rationale: String = "",
 )
 
-internal data class MemoryContextSnapshot(val core: List<AgentMemory>, val relevant: List<AgentMemory>) {
+internal data class MemoryContextSnapshot(
+    val core: List<AgentMemory>, val relevant: List<AgentMemory>,
+    val directory: List<MemoryDirectoryEntry> = emptyList(),
+) {
+    /** Only actual bodies, never directory items, count as memory use. */
     val entries: List<AgentMemory> get() = core + relevant
-
-    /** Keep this in a separate data message, after the stable system instructions. */
-    fun asContext(): String = entries.joinToString("\n\n") { "[${it.id}] ${it.title}\n${it.content}" }
+    fun asContext(): String = buildString {
+        append(entries.joinToString("\n\n") { "[${it.id}] ${it.title}\n${it.content}" })
+        if (directory.isNotEmpty()) {
+            if (isNotEmpty()) append("\n\n")
+            append("Memory directory (metadata only; use read_memory to read bodies):\n")
+            append(directory.joinToString("\n") {
+                "[${it.id}] ${it.title} | ${it.category} | ${if (it.workspaceId == null) "global" else "current workspace"}" +
+                    (if (it.aliases.isEmpty()) "" else " | ${it.aliases.joinToString(", ")}") + " | ${it.summary}"
+            })
+        }
+    }
 }
 
 internal object MemoryPolicy {
-    const val SCHEMA = 1
-    const val MAX_ENTRIES = 128
+    const val SCHEMA = 2
+    const val MAX_ENTRIES = 1024
     const val MAX_TITLE = 80
     const val MAX_CONTENT = 2000
     const val MAX_SOURCE = 240
-    const val MAX_FILE_BYTES = 512 * 1024
+    const val MAX_FILE_BYTES = 8 * 1024 * 1024
     const val MAX_CONTEXT_CHARS = 6000
     const val MAX_CORE_CHARS = 2400
     const val MAX_RELEVANT = 6
     const val MAX_QUERY_CHARS = 4000
     const val MAX_SEARCH_TERMS = 64
+    const val MAX_DIRECTORY = 32
+    const val MAX_USES = 1024
+    const val MAX_ALIASES = 12
+    private val secretPattern = Regex(
+        """(?:sk-[A-Za-z0-9_-]{16,}|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_ -]?key|password|passwd|authorization|access[_ -]?token|refresh[_ -]?token|cookie|secret|密码|密钥)["']?\s*[:=：]\s*["']?[^\s"']{6,}|[?&](?:token|key|api_key|access_token)=[^\s&#]{6,}|(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,})""",
+        RegexOption.IGNORE_CASE,
+    )
+    fun containsSensitive(value: String): Boolean = secretPattern.containsMatchIn(value)
+    fun isSafe(entry: AgentMemory): Boolean = !containsSensitive(listOf(entry.title, entry.content, entry.aliases.joinToString(" "), entry.evidence, entry.rationale).joinToString("\n"))
+    fun isInScope(entry: AgentMemory, workspaceId: String?): Boolean =
+        entry.workspaceId == null || (workspaceId != null && entry.workspaceId == workspaceId)
+    fun fingerprint(title: String, content: String, workspaceId: String?): String =
+        MessageDigest.getInstance("SHA-256").digest(
+            listOf(workspaceId.orEmpty(), title, content).joinToString("\n") { it.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ") }.toByteArray()
+        ).joinToString("") { "%02x".format(it) }
     private val tokenPattern = Regex("[\\p{L}\\p{N}_+.#-]+")
 
     fun validate(entry: AgentMemory) {
@@ -43,6 +106,17 @@ internal object MemoryPolicy {
         require(entry.source.isNotBlank() && entry.source.length <= MAX_SOURCE)
         require(entry.createdAt >= 0 && entry.updatedAt >= entry.createdAt)
         require(!entry.pending || !entry.enabled)
+        require(entry.workspaceId == null || (entry.workspaceId.isNotBlank() && entry.workspaceId.length <= 160 && '\u0000' !in entry.workspaceId))
+        require(entry.evidence.length <= 1000 && entry.rationale.length <= 240)
+        require(listOf(entry.evidence, entry.rationale).none { '\u0000' in it })
+        require(entry.version.isNotBlank() && entry.version.length <= 80)
+        require(entry.aliases.size <= MAX_ALIASES && entry.aliases.all { it.isNotBlank() && it.length <= 80 && '\u0000' !in it })
+        require(entry.relatedIds.size <= 16 && entry.targetVersions.size <= 17)
+        require(entry.relatedIds.distinct().size == entry.relatedIds.size)
+        require(entry.relatedIds.all { it.matches(Regex("[A-Za-z0-9-]{1,80}")) })
+        require(entry.targetId == null || entry.targetId.matches(Regex("[A-Za-z0-9-]{1,80}")))
+        require(entry.targetVersions.all { (id, version) -> id.matches(Regex("[A-Za-z0-9-]{1,80}")) && version.isNotBlank() && version.length <= 80 })
+        require(!entry.pending || (entry.operation == MemoryOperation.Create || entry.targetId != null))
         require(listOf(entry.title, entry.content, entry.source).none { '\u0000' in it })
     }
 
@@ -56,20 +130,27 @@ internal object MemoryPolicy {
             .map { it.first }
     }
 
-    fun context(entries: List<AgentMemory>, query: String): MemoryContextSnapshot {
-        val available = entries.filter { it.enabled && !it.pending }
+    fun context(entries: List<AgentMemory>, query: String, workspaceId: String? = null): MemoryContextSnapshot {
+        val available = entries.filter { it.enabled && !it.pending && isInScope(it, workspaceId) && isSafe(it) }
         var used = 0
         val core = available.filter { it.core }.sortedBy { it.id }.filter { entry ->
             val cost = cost(entry)
             if (used + cost <= MAX_CORE_CHARS) { used += cost; true } else false
         }
-        val relevant = search(available.filterNot { it in core }, query).asSequence()
-            .filter { query.isNotBlank() }
-            .filter { entry ->
-                val cost = cost(entry)
-                if (used + cost <= MAX_CONTEXT_CHARS) { used += cost; true } else false
-            }.take(MAX_RELEVANT).toList()
-        return MemoryContextSnapshot(core, relevant)
+        val relevant = emptyList<AgentMemory>()
+        // Keep the directory useful but bounded; rank likely entries before recent entries.
+        val sentIds = (core + relevant).map { it.id }.toSet()
+        val ranked = (search(available, query) + available.sortedByDescending { it.updatedAt }).distinctBy { it.id }
+        val directory = mutableListOf<MemoryDirectoryEntry>()
+        for (entry in ranked) {
+            if (entry.id in sentIds || directory.size >= MAX_DIRECTORY) continue
+            val item = MemoryDirectoryEntry(entry.id, entry.title, entry.category, entry.workspaceId, entry.aliases.take(3), entry.version, entry.content.replace(Regex("\\s+"), " ").take(80))
+            val cost = entry.id.length + entry.title.length + item.aliases.sumOf { it.length + 2 } + item.summary.length + 65
+            if (used + cost + 100 > MAX_CONTEXT_CHARS) continue
+            used += cost
+            directory += item
+        }
+        return MemoryContextSnapshot(core, relevant, directory)
     }
 
     private fun cost(entry: AgentMemory): Int = entry.id.length + entry.title.length + entry.content.length + 8
@@ -95,8 +176,9 @@ internal object MemoryPolicy {
     private fun score(entry: AgentMemory, query: String, terms: Set<String>): Int {
         val title = entry.title.lowercase(Locale.ROOT)
         val content = entry.content.lowercase(Locale.ROOT)
-        return (if (query in title || query in content) 8 else 0) + terms.sumOf { term ->
-            (if (term in title) 3 else 0) + (if (term in content) 1 else 0)
+        val aliases = entry.aliases.joinToString(" ").lowercase(Locale.ROOT)
+        return (if (query in title || query in aliases) 12 else if (query in content) 8 else 0) + terms.sumOf { term ->
+            (if (term in title) 4 else 0) + (if (term in aliases) 5 else 0) + (if (term in content) 1 else 0)
         }
     }
 }

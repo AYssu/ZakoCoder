@@ -649,7 +649,7 @@ open class AiHistoryStore(private val directory: File) {
             require(ids.length() <= 4)
             (0 until ids.length()).map { index -> (ids.get(index) as? String ?: error("invalid_attachment_id")).also { require(AiFileAttachments.validId(it)) } }
         } else emptyList()
-        val state = AiState(fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", false), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
+        val state = AiState(fileAttachments = fileAttachments, fileDraftIds = fileDraftIds, planningMode = json.optBoolean("planningMode", false), automaticDelegation = json.optBoolean("automaticDelegation", true), taskUsage = taskUsage, queuedMessages = AiTaskQueue.decode(json.optJSONArray("queuedMessages")), questions = questions, questionContinuation = continuation,
             round = if (continuation != null) json.optInt("round").also { require(it >= 0) } else 0,
             toolCount = if (continuation != null) json.optInt("toolCount").also { require(it >= 0) } else 0, turnTimings = timings, turnStatistics = statistics, checkpointId = checkpointId, conversationId = json.getString("id"), turn = json.getInt("turn"), timeline = timeline, events = restored, plan = plan,
             contextSummary = summary, contextCompactions = compactions, contextChars = contextChars,

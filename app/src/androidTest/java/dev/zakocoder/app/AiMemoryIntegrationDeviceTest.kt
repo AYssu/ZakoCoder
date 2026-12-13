@@ -47,8 +47,8 @@ class AiMemoryIntegrationDeviceTest {
                 assertFalse(messages.toString().contains("zako_memory_snapshot"))
                 val currentSystem = messages.getJSONObject(0).getString("content")
                 assertFalse(currentSystem.contains("CONFIRMED_MEMORY_SENTINEL"))
-                if (system == null) system = currentSystem.substringBefore("Current app permissions:")
-                assertEquals(system, currentSystem.substringBefore("Current app permissions:"))
+                if (system == null) system = currentSystem.substringBefore("\nOrdinary app permissions")
+                assertEquals(system, currentSystem.substringBefore("\nOrdinary app permissions"))
                 assertEquals(permission == AiPermission.Allow, messages.toString().contains("CONFIRMED_MEMORY_SENTINEL"))
             }
         }

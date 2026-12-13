@@ -52,6 +52,17 @@ class AiSubagentsDeviceTest {
         assertEquals(0, executions)
         assertEquals("completed_with_tool_errors", JSONArray(result).getJSONObject(0).getString("status"))
     }
+    @Test fun verifierReportsCoverageAndCannotRunTests() = runBlocking {
+        val tasks = AiSubagents.tasks(JSONObject("""{"tasks":[{"role":"verifier","task":"Check test coverage"}]}"""))
+        val result = AiSubagents.run(tasks, "", AiTaskSession(), schemas,
+            request = { child, messages, _ ->
+                assertEquals("1:verifier", child)
+                assertTrue(messages.getJSONObject(0).getString("content").contains("coverage"))
+                throw IllegalStateException("offline")
+            }, execute = { _, _ -> error("unexpected execution") }, progress = { _, _ -> })
+        assertEquals(AiToolStatus.Failed, AiSubagents.outcome(result))
+    }
+
     @Test fun parentStopCancelsBothChildrenAndWaitsForCleanup() = runBlocking {
         val active = AtomicInteger(); val finished = AtomicInteger()
         val job = launch { AiSubagents.run(listOf("scout" to "A", "reviewer" to "B"), "", AiTaskSession(), schemas,
@@ -67,6 +78,7 @@ class AiSubagentsDeviceTest {
             request = { child, _, _ -> if (child.startsWith("1:")) throw IllegalStateException("PRIVATE_KEY_DO_NOT_LEAK") else AiReply("source.kt:5", emptyList()) },
             execute = { _, _ -> error("unused") }, progress = { _, _ -> })
         val rows = JSONArray(output)
+        assertEquals(AiToolStatus.Incomplete, AiSubagents.outcome(output))
         assertEquals("failed", rows.getJSONObject(0).getString("status"))
         assertEquals("completed", rows.getJSONObject(1).getString("status"))
         assertFalse(output.contains("PRIVATE_KEY_DO_NOT_LEAK"))

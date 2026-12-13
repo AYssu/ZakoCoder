@@ -13,7 +13,7 @@ internal object AiPermissionRisks {
     /** Pure fields keep risk decisions testable without Android's JSONObject implementation. */
     internal fun classify(tool: AiTool, action: String = "", command: String = "", url: String = ""): AiPermissionRisk = when (tool) {
         AiTool.ListFiles, AiTool.ReadFile, AiTool.SearchFiles, AiTool.LoadSkill,
-        AiTool.ListTerminals, AiTool.SearchMemory, AiTool.AskUser, AiTool.SetTaskMode,
+        AiTool.ListTerminals, AiTool.SearchMemory, AiTool.ReadMemory, AiTool.AskUser, AiTool.SetTaskMode,
         AiTool.UpdatePlan, AiTool.DelegateReadOnly, AiTool.EnvironmentStatus -> AiPermissionRisk.Read
         // The controller resolves these paths without following links before admission.
         AiTool.WriteFile, AiTool.EditFile, AiTool.MakeDirectory -> AiPermissionRisk.WorkspaceWrite

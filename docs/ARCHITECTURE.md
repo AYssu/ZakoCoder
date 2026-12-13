@@ -14,7 +14,7 @@ MainActivity / Compose
     ai/        模型配置、SSE、会话、上下文、权限、工具及检查点
     mcp/       加密服务配置、JSON-RPC、HTTP/SSE 与连接归属
     capabilities/  全局／工作区能力开关、任务快照与撤销代际
-    memory/    全局本地记忆、用户确认、检索与有界任务快照
+    memory/    分范围记忆、变更建议、按需检索、使用记录与整理队列
     browser/   前台 WebView 会话、站点确认、DOM 操作与可选截图
     screentest/    当前设备任务授权、屏幕节点／截图、受限交互与审计
     workflow/  项目命令配置、执行记录、日志与源码证据
@@ -38,7 +38,11 @@ ProjectGit 在整个同步或合并期间保持独立忙状态和前台服务；
 
 AI 会话位于 `noBackupFilesDir/ai-history-v1`，检查点与恢复进度独立持久化；项目命令配置、记录与日志位于 `project-tasks-v1`，草稿位于 `editor-drafts`。这些内容不属于项目导出。数据有保留上限，详见[产品边界](PRODUCT.md)；存储格式变动必须兼容读取或明确迁移，不能静默清空数据。
 
-`MemoryRepository` 用 AtomicFile 在 `noBackupFilesDir/agent-memory/v1.json` 保存全局偏好，IO 与更新串行、有格式和容量门禁。`MemoryController` 区分待确认建议与已启用条目，本地检索和任务上下文只使用已确认条目；损坏或较新格式不能被普通保存覆盖。记忆是用户级参考，不是系统指令或凭据存储，任务选中的内容会发送模型。
+`MemoryRepository` 在 `noBackupFilesDir/agent-memory/v2.json` 原子保存条目、设置、使用记录、整理状态与近期已处理建议标识；IO 与更新串行，格式、容量和身份字段有界校验。旧 `v1.json` 经完整校验后写入独立 v2，保留 v1 原字节作为迁移时回滚快照，不混写双版本或静默回退。损坏或未来格式禁止普通保存覆盖。
+
+`MemoryController` 区分全局与工作区范围、偏好／项目／经验分类、核心与普通条目。未确认和停用条目不会进入模型；核心正文与有界目录组成任务参考，`search_memory`／`read_memory` 经原工具权限后再按需读取。正文实际使用单独记录，目录曝光不计入正文使用。新增／更新／删除／合并建议携带目标版本、范围、依据与理由；确认前不替换原条目，合并和批量确认先对同一不可变快照预检，冲突不覆盖后续编辑。显式自动应用仅允许普通新增／更新，核心更改与破坏性建议仍需确认。
+
+`AiMemoryRuntime` 只在已完成任务后捕获有界材料，`MemoryConsolidator` 与 `MemoryConsolidationQueue` 持有私有、原子且有上限的整理队列和尝试预算；默认关闭，在主任务空闲时额外请求当前配置。队列绑定来源配置身份，重启处理 Running／Ready 中间态，并用稳定建议 ID 防止最近结果被重复应用。提取结果需符合结构和原文证据，不能当作工具授权；询问规则不自动落地，禁止规则不执行整理。用量来自真实请求记录，缺失单独标记，不能以零补造。删除对话回收待整理材料。迁移、队列和历史快照的限制见[长期记忆](MEMORY.md)。
 
 `AiHistoryStore.searchConversations` 由控制器在历史锁及 IO 调度器内调用，以 JsonReader 逐份投影可见时间线、公开思考、工具输出和错误，跳过大型协议上下文；每 8,192 字节检查取消。搜索不聚合整库 JSON、不写当前会话指针或建立残留索引，按记录、项目、总字节和结果数预算标记不完整。`ConversationSearchSheet` 使用查询代际防止迟到结果，命中携带工作区／会话／消息身份，经导航核对后定位。
 

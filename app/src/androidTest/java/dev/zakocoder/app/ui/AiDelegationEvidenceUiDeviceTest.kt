@@ -90,7 +90,7 @@ class AiDelegationEvidenceUiDeviceTest {
                         activity.setContent {
                             val width = LocalWindowInfo.current.containerSize.width
                             CompositionLocalProvider(LocalDensity provides Density(width.coerceAtLeast(1) / 360f, 1.3f), LocalWorkbenchDark provides dark) {
-                                MaterialTheme(colorScheme = if (dark) WorkbenchDarkColors else WorkbenchColors, typography = WorkbenchTypography) {
+                                WorkbenchMiuixTheme(dark) {
                                     val state by controller.state.collectAsState()
                                     Surface(Modifier.fillMaxSize()) {
                                         if (diagnostics.value) Column(Modifier.safeDrawingPadding().padding(16.dp)) {
@@ -110,11 +110,12 @@ class AiDelegationEvidenceUiDeviceTest {
                     repeat(2) { f.enqueue(calls = listOf(AiCall("read-$it", "read_file", "{\"path\":\"answer.txt\"}"))) }
                     repeat(2) { f.enqueue("answer.txt:1 contains public test evidence.", responseDelayMillis = 8000) }
                     f.enqueue("Both assistants returned read-only findings.")
-                    instrumentation.runOnMainSync { ai.get().setAutomaticDelegation(true); assertTrue(ai.get().send("Find and review answer.txt in parallel.")) }
+                    instrumentation.runOnMainSync { assertTrue(ai.get().send("Find and review answer.txt in parallel.")) }
                     await("both children running independently") { f.server.requestCount == 5 && ai.get().state.value.events.count { it.tool == AiTool.ReadFile && it.status == AiToolStatus.Succeeded } == 2 }
                     await("tool card rendered") { textsAndClick().contains(context.getString(AiTool.DelegateReadOnly.label)) }
-                    textsAndClick(clickTool = true)
-                    await("both progress rows visible") { textsAndClick().let { "1:scout" in it && "2:reviewer" in it } }
+                    await("both progress rows visible without expanding raw output") { textsAndClick().let {
+                        context.getString(R.string.ai_child_scout) in it && context.getString(R.string.ai_child_reviewer) in it
+                    } }
                     capture(dark, "running")
                     instrumentation.runOnMainSync { diagnostics.value = true }
                     await("both child request identities visible") { textsAndClick().let { "1:scout" in it && "2:reviewer" in it } }

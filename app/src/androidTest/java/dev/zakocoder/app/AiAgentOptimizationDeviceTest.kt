@@ -49,6 +49,20 @@ class AiAgentOptimizationDeviceTest {
             assertEquals(1, loaded.taskUsage.requests)
         }
     }
+    @Test(timeout = 90000) fun deniedOrUnusableDelegationIsAbsentFromTheActualRequest() = runBlocking {
+        for (blocked in listOf(setOf(AiTool.DelegateReadOnly), AiSubagents.tools)) AiDeviceTest.Fixture(context).use { f ->
+            val h = Harness(f); lateinit var ai: AiController
+            main { ai = h.controller(); ai.select("blocked") }; ready(ai)
+            assertTrue(ai.state.value.automaticDelegation)
+            main { ai.setPolicy(AiPolicy(overrides = AiPolicy().overrides + blocked.associateWith { AiPermission.Deny })) }
+            await { !ai.state.value.permissionsSaving }
+            f.enqueue("Simple answer")
+            main { assertTrue(ai.send("Hello")) }; await { !ai.state.value.active }
+            assertEquals(AiPhase.Completed, ai.state.value.phase)
+            assertFalse(f.server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8().contains("delegate_readonly"))
+        }
+    }
+
     @Test(timeout = 90000) fun childReadsActualFilesAndParentReceivesFindingsWithUsageAndHistory() = runBlocking {
         AiDeviceTest.Fixture(context).use { f ->
             val h = Harness(f); File(h.project, "answer.txt").writeText("ACTUAL_CHILD_FILE_EVIDENCE")
@@ -58,7 +72,7 @@ class AiAgentOptimizationDeviceTest {
             f.enqueue(calls = listOf(AiCall("child-read", "read_file", "{\"path\":\"answer.txt\"}")))
             f.enqueue("answer.txt:1 contains ACTUAL_CHILD_FILE_EVIDENCE")
             f.enqueue("Parent checked findings")
-            main { ai.setAutomaticDelegation(true); assertTrue(ai.send("Use scout to inspect the source")) }
+            main { assertTrue(ai.send("Use scout to inspect the source")) }
             await { !ai.state.value.active }
             assertEquals(AiPhase.Completed, ai.state.value.phase)
             assertEquals(0, h.changed.get()); assertEquals(4, ai.state.value.taskUsage.requests)
@@ -71,6 +85,7 @@ class AiAgentOptimizationDeviceTest {
             assertEquals(2, ai.state.value.requests.count { it.agent == "1:scout" })
             val loaded = f.history.load("delegation").state!!
             assertEquals(2, loaded.requests.count { it.agent == "1:scout" })
+            assertTrue(loaded.events.single { it.tool == AiTool.DelegateReadOnly }.preview.contains(context.getString(R.string.ai_child_scout)))
             assertTrue(loaded.events.any { it.callId == "child-read" && it.output.contains("ACTUAL_CHILD_FILE_EVIDENCE") })
         }
     }

@@ -11,14 +11,16 @@ class MemoryPolicyTest {
         val pending = entry("pending", pending = true, enabled = false)
         val disabled = entry("disabled", enabled = false, core = true)
         val confirmed = entry("confirmed")
-        assertEquals(listOf(confirmed), MemoryPolicy.context(listOf(pending, disabled, confirmed), "Kotlin").entries)
+        val snapshot = MemoryPolicy.context(listOf(pending, disabled, confirmed), "Kotlin")
+        assertTrue(snapshot.entries.isEmpty())
+        assertEquals(listOf(confirmed.id), snapshot.directory.map { it.id })
     }
 
     @Test fun coreIsStableAndUnrelatedLongTermEntriesStayOut() {
         val core = entry("core", title = "回复语言", content = "使用中文回答", core = true)
         val web = entry("web", title = "Vue", content = "Use pnpm for Vue projects")
         assertEquals(listOf(core), MemoryPolicy.context(listOf(web, core), "Help build a Java app").entries)
-        assertEquals(listOf(web), MemoryPolicy.context(listOf(web, core), "Vue component").relevant)
+        assertEquals(listOf(web.id), MemoryPolicy.context(listOf(web, core), "Vue component").directory.map { it.id })
     }
 
     @Test fun chineseRecallWorksWithoutWhitespace() {
@@ -35,7 +37,7 @@ class MemoryPolicyTest {
         assertEquals(snapshot.entries.map { it.id }.distinct().size, snapshot.entries.size)
     }
 
-    @Test fun emptyQueryOnlyLoadsCore() {
+    @Test fun emptyQueryOnlyLoadsCoreBodies() {
         val core = entry("core", core = true)
         assertEquals(listOf(core), MemoryPolicy.context(listOf(core, entry("other")), "  ").entries)
     }
@@ -72,6 +74,46 @@ class MemoryPolicyTest {
         val memory = entry("tail", title = query.takeLast(2), content = "A relevant remembered preference")
         val irrelevant = (0..126).map { entry("unused-$it", title = "Unrelated $it", content = "x".repeat(2000)) }
         assertEquals(listOf(memory), MemoryPolicy.search(irrelevant + memory, query))
+    }
+
+    @Test fun directoryUsesAliasesAndDoesNotPreloadFullBodies() {
+        val item = entry("pnpm", title = "包管理器", content = "前端项目使用 pnpm，不使用 npm。" + "x".repeat(500))
+            .copy(aliases = listOf("前端依赖", "安装依赖"))
+        assertEquals(item, MemoryPolicy.search(listOf(item), "安装依赖").first())
+        val context = MemoryPolicy.context(listOf(item), "安装依赖")
+        assertTrue(context.entries.isEmpty())
+        assertEquals(1, context.directory.size)
+        assertTrue(context.directory.single().summary.length <= 80)
+        assertFalse(context.asContext().contains("x".repeat(100)))
+        assertTrue(context.asContext().contains("read_memory"))
+    }
+
+    @Test fun workspaceMemoryCannotLeakIntoOtherOrUnboundConversations() {
+        val global = entry("global", core = true)
+        val scoped = entry("project-a", core = true).copy(workspaceId = "a", category = MemoryCategory.Project)
+        assertEquals(listOf(global), MemoryPolicy.context(listOf(scoped, global), "Kotlin").entries)
+        assertEquals(listOf(global), MemoryPolicy.context(listOf(scoped, global), "Kotlin", "b").entries)
+        assertEquals(setOf("global", "project-a"), MemoryPolicy.context(listOf(scoped, global), "Kotlin", "a").entries.map { it.id }.toSet())
+    }
+
+    @Test fun sensitiveContentsStayOutOfContextAndAreRecognized() {
+        // Generate inert input of the required length; never store a token in the fixture.
+        val sample = "x".repeat(16)
+        val password = "password: $sample"
+        listOf("api_key=$sample", "Bearer $sample", password, "sk-$sample", "-----BEGIN PRIVATE KEY-----",
+            """{"api_key":"$sample"}""", "https://example.test/?token=$sample", "Authorization: Basic $sample")
+            .forEach { assertTrue(it, MemoryPolicy.containsSensitive(it)) }
+        assertFalse(MemoryPolicy.containsSensitive("Bearer ${sample.take(11)}"))
+        assertTrue(MemoryPolicy.containsSensitive("Bearer ${sample.take(12)}"))
+        assertFalse(MemoryPolicy.containsSensitive("不要在聊天中保存密码；配置使用环境变量"))
+        val secret = entry("secret", content = password, core = true)
+        assertTrue(MemoryPolicy.context(listOf(secret), "password").entries.isEmpty())
+        assertTrue(MemoryPolicy.context(listOf(secret), "password").directory.isEmpty())
+    }
+
+    @Test fun normalizedFingerprintsCatchWhitespaceAndCaseDuplicates() {
+        assertEquals(MemoryPolicy.fingerprint(" Kotlin ", "USE  Immutable state", null), MemoryPolicy.fingerprint("kotlin", "use immutable state", null))
+        assertNotEquals(MemoryPolicy.fingerprint("x", "y", null), MemoryPolicy.fingerprint("x", "y", "project"))
     }
 
 }
