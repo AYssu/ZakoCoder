@@ -61,6 +61,6 @@ internal fun AiConversationSearchResult.semanticMatches(query: String, limit: In
     return copy(hits = matches.take(limit).map { match ->
         val hit = hits[match.id.toInt()]
         AiConversationSearch.hit(hit.projectId, hit.conversationId, hit.entryId, hit.title, hit.updated,
-            hit.kind, hit.snippet, query) ?: hit.copy(snippet = contextExcerpt(hit.snippet, 300))
+            hit.kind, hit.snippet, query) ?: hit.copy(snippet = if (hit.snippet.length <= 300) hit.snippet else hit.snippet.take(150) + " … " + hit.snippet.takeLast(150))
     }, partial = partial || matches.size > limit)
 }

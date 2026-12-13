@@ -6,6 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiSemanticHistoryDeviceTest {
+    @Test fun importingAConversationDoesNotTurnAFileReferenceIntoTypedHistory() {
+        AiDeviceTest.Fixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            val input = "explain"
+            val entry = AiEntry("input", input + "\n\n" + AiReference("notes", "PRIVATE_REFERENCE").render(),
+                role = AiRole.User, turn = 1, inputLength = input.length)
+            val doc = AiConversationTransfer.fromState(AiState(projectId = "local", turn = 1, timeline = listOf(entry)), "transfer")
+            val copy = AiConversationTransfer.decode(AiConversationTransfer.encode(doc, AiConversationTransfer.Format.Json).toByteArray(), "transfer.json")
+            val imported = AiConversationTransfer.importedState(copy, "local")
+            fixture.history.save("local", imported)
+            val rows = fixture.history.semanticCandidates(listOf("local"), null) {}
+            assertEquals(input, rows.hits.single().snippet)
+            assertEquals(input.length, imported.timeline.single().inputLength)
+        }
+    }
     @Test fun semanticHistoryStaysInScopeOmitsReferencesAndForgetsDeletedSessions() {
         AiDeviceTest.Fixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
             val history = fixture.history

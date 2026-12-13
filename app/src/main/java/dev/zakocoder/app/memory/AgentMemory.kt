@@ -138,23 +138,34 @@ internal object MemoryPolicy {
             .map { it.first }
     }
 
+    private val requestPrefix = Regex("""^(?:(?:请问|请帮我|可以|能否|帮我|麻烦|please\b|can you\b)\s*){1,3}""")
+
     /** Caller supplies the permitted corpus before building any co-occurrence vectors. */
     fun recall(entries: List<AgentMemory>, query: String, uses: List<MemoryUseRecord> = emptyList(),
         now: Long = System.currentTimeMillis()): List<AgentMemory> {
         val text = query.take(MAX_QUERY_CHARS).trim().lowercase(Locale.ROOT)
         val bounded = entries.take(MAX_ENTRIES)
         if (text.isEmpty()) return LocalSemanticRecall.rank(bounded, text, uses, now)
-        val terms = queryTerms(text)
-        val lexical = bounded.associate { it.id to score(it, text, terms) }
-        // A pair of documents alone cannot distinguish shared boilerplate from a learned relation.
-        val ranked = if (bounded.size == 2) {
-            val hits = bounded.filter { LocalSemanticRecall.rank(listOf(it), text, now = now).isNotEmpty() }
-            LocalSemanticRecall.rank(hits, text, uses, now)
-        } else LocalSemanticRecall.rank(bounded, text, uses, now)
-        // Retain sparse-vector misses (partial identifiers, single characters and unindexed spans).
-        // Exact title/alias matches stay ahead of incidental content; importance breaks lexical ties.
-        val fallback = bounded.filter { lexical.getValue(it.id) > 0 }.sortedByDescending { it.updatedAt }
-        return (ranked + fallback).distinctBy { it.id }.sortedByDescending { lexical.getValue(it.id) }
+
+        // Remove conversational prefixes before segmentation: e.g. 帮我打包 and 帮我打开
+        // otherwise share the misleading bigram 我打. Preserve literal names and partial ids below.
+        val intent = requestPrefix.replaceFirst(text, "").ifBlank { text }
+        val ranked = LocalSemanticRecall.rank(bounded, intent, uses, now)
+        val semanticRank = ranked.mapIndexed { index, entry -> entry.id to index }.toMap()
+        val terms = queryTerms(intent)
+        val fullTerms = if (intent == text) terms else queryTerms(text)
+        return bounded.mapNotNull { entry ->
+            val lexical = score(entry, intent, terms)
+            val rank = semanticRank[entry.id]
+            if (rank == null && lexical == 0 && (intent == text || score(entry, text, fullTerms) == 0)) return@mapNotNull null
+            val exact = entry.title.equals(text, true) || entry.aliases.any { it.equals(text, true) }
+            // Saturate lexical evidence: a stray term cannot outrank a strong translated hit,
+            // while full names and aliases remain unambiguous even for heavily used alternatives.
+            val semantic = if (rank == null) 0.0 else 8.0 / (8.0 + rank)
+            val combined = semantic + lexical / (8.0 + lexical) + if (exact) 2.0 else 0.0
+            entry to combined
+        }.sortedWith(compareByDescending<Pair<AgentMemory, Double>> { it.second }.thenByDescending { it.first.updatedAt })
+            .map { it.first }
     }
 
     fun context(entries: List<AgentMemory>, query: String, workspaceId: String? = null,

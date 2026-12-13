@@ -107,6 +107,8 @@ internal class AiAgentTeam(
         if (wait) while (running() > 0) members.values.toList().forEach { it.job.join() }
         return members.values.filter { !it.delivered && it.response != null }.map { receipt(it, true) }
     }
+    fun pending() = members.values.any { !it.delivered || it.row.status == "running" }
+    fun contains(id: String) = !closed && id in members
     fun cancel(id: String) {
         val child = members[id] ?: return
         if (child.row.status == "running") {

@@ -126,6 +126,48 @@ class WorkspaceSymbolIndexTest {
         assertTrue(index.query("p", "example", 64).length <= 12000)
     }
 
+    @Test fun callAndImportFloodsCannotHideLateDeclarationsInOneFile() = runBlocking {
+        folder.newFile("Late.kt").writeText("import app.helper\n".repeat(600) + "helper()\n".repeat(600) +
+            "class LateClass\nfun lateFunction() {}")
+        val result = search("lateFunction")
+        assertEquals(1202, result.rows().single().getInt("line"))
+        assertTrue(result.getBoolean("limited"))
+        assertTrue(result.getString("notice").contains("symbols=false"))
+        assertEquals("class", search("LateClass").rows().single().getString("kind"))
+    }
+
+    @Test fun scopedQueryReclaimsExhaustedProjectBudgetWithoutReusingPartialCalls() = runBlocking {
+        val first = folder.newFolder("first")
+        repeat(80) { File(first, "Calls$it.kt").writeText("invoke()\n".repeat(256)) }
+        val nested = folder.newFolder("src", "internal")
+        File(nested, "Last.kt").writeText("fun finish() { complete() }")
+        val wide = search("finish")
+        assertTrue(wide.getBoolean("limited"))
+        assertEquals("function", wide.rows().single().getString("kind"))
+        val narrow = JSONObject(index.query("p", "finish", scope = "src/internal"))
+        assertEquals(1, narrow.getInt("indexed"))
+        assertFalse(narrow.getBoolean("limited"))
+        assertTrue(narrow.rows().all { it.getString("path") == "src/internal/Last.kt" })
+        assertTrue(narrow.rows().any { it.optString("caller") == "finish" && it.getString("name") == "complete" })
+        assertEquals(1, JSONObject(index.query("p", "finish", scope = "src")).getInt("reused"))
+        assertTrue(JSONObject(index.query("p", "invoke", scope = "src")).rows().isEmpty())
+    }
+
+    @Test fun scopedDiscoveryRejectsExcludedSensitiveSymlinkAndNonDirectoryRoots() = runBlocking {
+        val source = folder.newFolder("src")
+        File(source, "Single.kt").writeText("class Single")
+        folder.newFolder("build", "nested")
+        folder.newFolder(".ssh", "nested")
+        Files.createSymbolicLink(File(folder.root, "alias").toPath(), source.toPath())
+        for (scope in listOf("build/nested", ".ssh/nested", "alias", "src/Single.kt", "../src", "/src", "src//nested")) {
+            try {
+                index.query("p", "Single", scope = scope)
+                org.junit.Assert.fail("Accepted invalid index scope: $scope")
+            } catch (_: IllegalArgumentException) { /* excluded or invalid */ }
+        }
+        assertEquals(1, JSONObject(index.query("p", "Single", scope = "src")).getInt("indexed"))
+    }
+
     @Test(expected = CancellationException::class)
     fun cancellationIsNotConvertedIntoAnEmptyIndex() = runBlocking<Unit> {
         WorkspaceSymbolIndex { throw CancellationException() }.query("p", "name")

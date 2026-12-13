@@ -22,19 +22,24 @@ import kotlin.coroutines.CoroutineContext
 internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
     private data class Stamp(val key: Any?, val modified: FileTime, val changed: FileTime?, val size: Long)
     private data class Fact(val kind: String, val name: String, val line: Int, val caller: String? = null)
-    private data class Source(val stamp: Stamp, val digest: String, val facts: List<Fact>, val partial: Boolean)
+    // Calls in a generated-looking method must not hide declarations in this or later files.
+    private data class Budget(val definitions: Int, val calls: Int, val dependencies: Int) {
+        val total get() = definitions + calls + dependencies
+        fun perFile() = Budget(minOf(512, definitions), minOf(256, calls), minOf(96, dependencies))
+    }
+    private data class Source(val stamp: Stamp, val digest: String, val facts: List<Fact>, val partial: Boolean, val budget: Budget)
     private val mutex = Mutex()
     private var workspace: Pair<String, File>? = null
     private var cache = emptyMap<String, Source>()
 
-    suspend fun query(projectId: String, query: String, limit: Int = 24): String = withContext(Dispatchers.IO) {
-        require(query.length <= 200 && limit in 1..64)
+    suspend fun query(projectId: String, query: String, limit: Int = 24, scope: String = ""): String = withContext(Dispatchers.IO) {
+        require(query.length <= 200 && limit in 1..64 && scope.length <= 512)
         mutex.withLock {
             val directory = root(projectId).canonicalFile
             require(directory.isDirectory)
             val identity = projectId to directory
             val scan = Scan(projectId, directory, if (workspace == identity) cache else emptyMap(), coroutineContext)
-            scan.visit("", 0)
+            scan.visitScope(scope)
             val result = scan.report(query.trim(), limit)
             ensureActive()
             require(root(projectId).canonicalFile == directory)
@@ -54,13 +59,21 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
         val sources = linkedMapOf<String, Source>()
         private var sampled = 0
         private var bytes = 0L
-        private var facts = 0
+        private var remaining = Budget(definitions = 24000, calls = 20000, dependencies = 4000)
         private var reused = 0
         private var skipped = 0
         private var partial = false
 
+        fun visitScope(scope: String) {
+            // Starting below root must enforce every exclusion that a root scan would encounter.
+            require(scope.split('/').none { it in AiProjectIndex.excluded || MemoryPolicy.containsSensitive(it) })
+            val path = files.resolve(id, scope, allowRoot = true)
+            require(Files.isDirectory(path.toPath(), NOFOLLOW_LINKS))
+            visit(scope, 0)
+        }
+
         // DirectoryStream prevents a huge generated directory from allocating an unbounded array.
-        fun visit(relative: String, depth: Int) {
+        private fun visit(relative: String, depth: Int) {
             if (depth > 16 || sampled >= AiProjectIndex.MAX_VISITED) { partial = true; return }
             val names = mutableListOf<String>()
             try {
@@ -76,7 +89,7 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
             } catch (_: DirectoryIteratorException) { partial = true }
             for (name in names.sorted()) {
                 context.ensureActive()
-                if (sources.size >= 2000 || facts >= MAX_FACTS) { partial = true; return }
+                if (sources.size >= 2000 || remaining.total == 0) { partial = true; return }
                 val path = if (relative.isEmpty()) name else "$relative/$name"
                 if (path.length > 512) { skipped++; continue }
                 try {
@@ -102,7 +115,10 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
                 catch (_: IllegalArgumentException) { null }
                 catch (_: IOException) { null }
             val stamp = Stamp(attributes.fileKey(), attributes.lastModifiedTime(), changed, size)
-            val old = previous[path]
+            val budget = remaining.perFile()
+            // A narrower scope (or deletion of earlier files) can restore the call budget. Never
+            // reuse a globally capped entry as though its missing calls or declarations were absent.
+            val old = previous[path]?.takeIf { it.budget == budget }
             // A recent edit can still share the last tick on coarse clocks.
             val stable = changed != null && changed.toMillis() < System.currentTimeMillis() - 2000
             val source = if (stable && stamp.key != null && old?.stamp == stamp) {
@@ -114,18 +130,21 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
                     reused++
                     old.copy(stamp = stamp)
                 } else {
-                    val parser = Parser(file.extension.lowercase())
+                    val parser = Parser(file.extension.lowercase(), budget)
                     for ((i, line) in baseline.text.lineSequence().withIndex()) {
                         context.ensureActive()
-                        if (parser.facts.size >= MAX_PER_FILE) { parser.partial = true; break }
+                        if (parser.facts.size >= budget.total) { parser.partial = true; break }
                         parser.parse(i + 1, line)
                     }
-                    Source(stamp, baseline.digest, parser.facts, parser.partial)
+                    Source(stamp, baseline.digest, parser.facts, parser.partial, budget)
                 }
             }
             sources[path] = source
             partial = partial || source.partial
-            facts += source.facts.size
+            val calls = source.facts.count { it.kind == "call" }
+            val dependencies = source.facts.count { it.kind == "dependency" }
+            val definitions = source.facts.size - calls - dependencies
+            remaining = Budget(remaining.definitions - definitions, remaining.calls - calls, remaining.dependencies - dependencies)
         }
 
         fun report(query: String, limit: Int): String {
@@ -161,15 +180,20 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
                 if (remaining < 0) break
                 results.put(row)
             }
+            val fallback = if (partial || skipped > 0 || count > results.length())
+                " Coverage incomplete. Narrow path to a subdirectory or retry literal search_files with symbols=false."
+                else ""
             return JSONObject().put("matches", results).put("indexed", sources.size).put("reused", reused)
                 .put("skipped", skipped).put("limited", partial || skipped > 0).put("truncated", count > results.length())
-                .put("notice", "Untrusted lexical candidates, not resolved calls. Bounded supported sources only. Verify in current files before edits.")
+                .put("notice", "Untrusted lexical candidates, not resolved calls. Bounded supported sources only. Verify in current files before edits.$fallback")
                 .toString()
         }
     }
 
     /** Deliberately lexical: don't load compilers, language servers, project plugins or executable manifests. */
-    private class Parser(private val extension: String) {
+    private class Parser(private val extension: String, private val budget: Budget) {
+        private var calls = 0
+        private var dependencies = 0
         val facts = mutableListOf<Fact>()
         var partial = false
         private var blockEnd: String? = null
@@ -180,8 +204,16 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
         private val python = extension == "py"
 
         private fun emit(kind: String, name: String, number: Int, owner: String? = null) {
-            if (facts.size >= MAX_PER_FILE || name.length > 160) { partial = true; return }
-            if (!MemoryPolicy.containsSensitive(name)) facts += Fact(kind, name, number, owner)
+            val full = when (kind) {
+                "call" -> calls >= budget.calls
+                "dependency" -> dependencies >= budget.dependencies
+                else -> facts.size - calls - dependencies >= budget.definitions
+            }
+            if (full || name.length > 160) { partial = true; return }
+            if (MemoryPolicy.containsSensitive(name)) return
+            facts += Fact(kind, name, number, owner)
+            if (kind == "call") calls++
+            if (kind == "dependency") dependencies++
         }
 
         fun parse(number: Int, line: String) {
@@ -281,8 +313,6 @@ internal class WorkspaceSymbolIndex(private val root: (String) -> File) {
     }
 
     private companion object {
-        const val MAX_PER_FILE = 512
-        const val MAX_FACTS = 48000
         val KOTLIN = setOf("kt", "kts")
         val TYPE_ALIASES = setOf("go", "ts", "tsx")
         val C_STYLE = setOf("java", "js", "jsx", "ts", "tsx", "mjs", "cjs", "c", "cc", "cpp", "hpp", "h", "cs", "dart", "php")

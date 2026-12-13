@@ -81,8 +81,16 @@ internal class AgentDraftWorkspace(
     @Synchronized fun owns(owner: String, path: String): Boolean =
         slots[path]?.let { it.ready && it.owner == owner } == true
 
-    @Synchronized fun read(owner: String, path: String): String? =
-        owned(owner, path).also { it.seen = true }.text
+    fun read(owner: String, path: String): String? = readRange(owner, path) { it }
+
+    /** A failed range check must not count as reading an existing file before editing it. */
+    @Synchronized fun readRange(owner: String, path: String, extract: (String) -> String): String? {
+        val slot = owned(owner, path)
+        val content = slot.text ?: return null
+        val result = extract(content)
+        slot.seen = true
+        return result
+    }
 
     @Synchronized fun write(owner: String, path: String, content: String) {
         val slot = writable(owner, path)

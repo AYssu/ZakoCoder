@@ -40,6 +40,10 @@ internal fun AiState.forkBeforeTurn(turn: Int, includeRetryInput: Boolean = fals
         // owned by the source conversation. Retry may add the selected input, never all files.
         fileAttachments = fileAttachments.filter { it.id in inheritedAttachmentIds },
         planningMode = planningMode,
+        automaticDelegation = automaticDelegation,
+        agentRoutes = agentRoutes,
+        agentRecords = agentRecords.filter { it.turn in 1 until turn },
+        autoVerify = autoVerify,
         conversationId = java.util.UUID.randomUUID().toString(),
         turn = turn - 1,
         timeline = keptTimeline,

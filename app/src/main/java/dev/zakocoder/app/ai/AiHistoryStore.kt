@@ -82,7 +82,7 @@ open class AiHistoryStore(private val directory: File) {
     open fun listConversations(projectId: String): List<AiConversation> = summaries(records(projectId))
 
     /** Streaming projection: provider replay/context fields never enter the search document. */
-    private fun readSearchRecord(file: File, checkCancelled: () -> Unit): JSONObject {
+    private fun readSearchRecord(file: File, checkCancelled: () -> Unit, bodiesOnly: Boolean = false): JSONObject {
         var bytes = 0L
         var displayChars = 0L
         val input = object : java.io.FilterInputStream(AtomicFile(file).openRead()) {
@@ -137,8 +137,9 @@ open class AiHistoryStore(private val directory: File) {
                 checkCancelled()
                 when (val key = reader.nextName()) {
                     "schemaVersion", "id", "title", "updated", "error", "ownerProjectId" -> result.put(key, scalar())
-                    "timeline" -> result.put(key, entries(setOf("id", "text", "tool", "role", "turn", "reasoning", "inputLength"), 512))
-                    "events" -> result.put(key, entries(setOf("id", "output", "turn"), 64))
+                    "timeline" -> result.put(key, entries(if (bodiesOnly) setOf("id", "text", "tool", "role", "inputLength")
+                        else setOf("id", "text", "tool", "role", "turn", "reasoning"), 512))
+                    "events" -> if (bodiesOnly) reader.skipValue() else result.put(key, entries(setOf("id", "output", "turn"), 64))
                     else -> reader.skipValue()
                 }
             }
@@ -171,7 +172,7 @@ open class AiHistoryStore(private val directory: File) {
                     require(size in 1..64L * 1024 * 1024)
                     if (bytes + size > AiConversationSearch.MAX_SCAN_BYTES) { partial = true; continue }
                     bytes += size
-                    val json = readSearchRecord(file, check)
+                    val json = readSearchRecord(file, check, bodiesOnly = true)
                     require(json.getString("id") == file.nameWithoutExtension)
                     if (exclude != null && json.optString("ownerProjectId", projectId) != projectId) continue
                     val entries = json.getJSONArray("timeline")
@@ -189,11 +190,12 @@ open class AiHistoryStore(private val directory: File) {
                         }
                         if (!e.isNull("tool")) continue
                         val body = e.getString("text")
-                        val text = if (kind == AiConversationSearchKind.User) body.take(e.optInt("inputLength", body.length).coerceIn(0, body.length)) else body
+                        val text = if (kind == AiConversationSearchKind.User) body.take(e.optInt("inputLength", body.substringBefore("\n\n[Referenced ").length).coerceIn(0, body.length)) else body
                         if (text.isBlank() || dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(text) ||
                             dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(title)) continue
+                        if (text.length > 1800) partial = true
                         pending += AiConversationSearchHit(projectId, file.nameWithoutExtension, e.getString("id").take(100),
-                            title, updated, kind, contextExcerpt(text, 1800), -1, -1)
+                            title, updated, kind, if (text.length > 1800) text.take(900) + " … " + text.takeLast(900) else text, -1, -1)
                     }
                     for (row in pending) { rows.add(row); if (rows.size > 1024) { rows.poll(); partial = true } }
                     scanned++
@@ -637,11 +639,12 @@ open class AiHistoryStore(private val directory: File) {
                     "user" -> {
                         // App-generated dynamic evidence is appended only after a complete tool
                         // batch. Ordinary user turns keep the original pre-assistant ordering.
-                        val stateUpdate = message.optString("content").startsWith(AI_CONTEXT_UPDATE) &&
-                            message.keys().asSequence().toSet() in setOf(setOf("role", "content"), setOf("role", "content", AI_SKILL_SNAPSHOT)) &&
-                            turn.getJSONObject(messageIndex - 1).let { previous ->
-                                previous.optString("role") == "tool" || steeringMessage(previous) || agentEvidence(previous)
-                            }
+                        fun update(item: JSONObject) = item.optString("role") == "user" &&
+                            item.optString("content").startsWith(AI_CONTEXT_UPDATE) &&
+                            item.keys().asSequence().toSet() in setOf(setOf("role", "content"), setOf("role", "content", AI_SKILL_SNAPSHOT))
+                        val stateUpdate = update(message) && turn.getJSONObject(messageIndex - 1).let { previous ->
+                            previous.optString("role") == "tool" || steeringMessage(previous) || agentEvidence(previous) || update(previous)
+                        }
                         require(pending.isEmpty() && (!seenAssistant || stateUpdate || steering || agentEvidence(message)))
                     }
                     "assistant" -> {

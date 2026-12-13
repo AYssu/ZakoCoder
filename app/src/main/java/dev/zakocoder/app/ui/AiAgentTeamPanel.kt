@@ -165,7 +165,7 @@ private fun AgentRecords(records: List<AiAgentRecord>, state: AiState, controlle
                 }
                 Text(stringResource(agentStatusLabel(record.status)), style = MaterialTheme.typography.labelMedium, color = color)
             }) {
-                AgentDetails(record, state.active && state.turn == record.turn && !state.restoring, controller)
+                AgentDetails(record, state.active && state.turn == record.turn && !state.restoring && controller.currentAgent(record.id), controller)
             }
         } }
     }
@@ -187,6 +187,8 @@ private fun AgentDetails(record: AiAgentRecord, canControl: Boolean, controller:
         style = MaterialTheme.typography.labelMedium, color = muted)
     if (canControl && !running && record.drafts.isNotEmpty()) {
         Text(stringResource(R.string.team_pending_drafts), color = muted, style = MaterialTheme.typography.bodySmall)
+    } else if (!canControl && record.drafts.isNotEmpty()) {
+        Text(stringResource(R.string.agent_unmerged_drafts, record.drafts.size), color = muted, style = MaterialTheme.typography.bodySmall)
     } else if (canControl) {
         // Unsaved instructions belong to this disclosure only, never to saved activity state.
         var instruction by remember(record.id) { mutableStateOf("") }

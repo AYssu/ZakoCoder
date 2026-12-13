@@ -40,4 +40,5 @@
     <string name="team_reset">恢复跟随</string>
     <string name="team_profile_label">%1$d · %2$s</string>
     <string name="team_no_models">请先在模型配置中添加可用模型。</string>
+    <string name="agent_unmerged_drafts">有 %1$d 份草稿未合入，任务结束后失效，未写入工作区。</string>
 </resources>

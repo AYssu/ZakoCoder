@@ -54,6 +54,22 @@ class AgentDraftWorkspaceTest {
         assertFalse(project.containsKey("new"))
     }
 
+    @Test fun invalidRangeDoesNotUnlockChangesUntilAnExistingFileWasActuallyRead() = runBlocking {
+        val drafts = AgentDraftWorkspace("project") { if (it == "a") base(it, "first\nsecond") else null }
+        drafts.reserve("one", listOf("a", "new"))
+        assertThrows(IllegalArgumentException::class.java) {
+            drafts.readRange("one", "a") { fileLineRange(it, 3, 4) }
+        }
+        rejected(Reason.READ_REQUIRED) { drafts.write("one", "a", "replacement") }
+        rejected(Reason.READ_REQUIRED) { drafts.edit("one", "a", listOf(AiTextEdit("first", "modified"))) }
+        rejected(Reason.READ_REQUIRED) { drafts.delete("one", "a") }
+        assertNull(drafts.readRange("one", "new") { error("No text to extract") })
+        assertTrue(drafts.changes().isEmpty())
+        assertEquals("second", drafts.readRange("one", "a") { it.substring(6) })
+        drafts.edit("one", "a", listOf(AiTextEdit("second", "modified")))
+        assertEquals("first\nmodified", drafts.read("one", "a"))
+    }
+
     @Test fun noOpsAndRevertedDraftsLeaveNoChangesToReview() = runBlocking {
         val drafts = AgentDraftWorkspace("project") { if (it == "a") base(it, "old") else null }
         drafts.reserve("one", listOf("a", "new"))

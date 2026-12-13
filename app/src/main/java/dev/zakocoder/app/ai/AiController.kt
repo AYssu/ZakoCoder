@@ -1376,6 +1376,7 @@ class AiController(private val context: Context, root: (String) -> File, private
     }
 
     private var activeTeam: AiAgentTeam? = null
+    fun currentAgent(id: String) = activeTeam?.contains(id) == true
     fun cancelAgent(id: String) { activeTeam?.cancel(id) }
     fun followAgent(id: String, instruction: String): Boolean = activeTeam?.follow(id, instruction) == true
     fun setAgentRoute(role: String, route: AiAgentRoute?) {
@@ -1455,7 +1456,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             !state.configured || models.state.value.loading || models.state.value.saving || !canStartTask() || imageMaintenance ||
             globalSkillMutable.value.active || resume.project != project || resume.conversation != state.conversationId || resume.turn != state.turn) return false
         sessionGeneration++; epoch++; grants.clear(); toolGrants.clear(); liveQueue.clear(); screenTaskOwner = null
-        mutable.update { it.copy(active = true, interrupted = false, planningMode = resume.readOnly, checkpointId = null,
+        mutable.update { it.copy(active = true, interrupted = false, planningMode = state.planningMode || resume.readOnly, checkpointId = null,
             phase = AiPhase.Requesting, error = "", taskPrompt = resume.userRequest, retryNotice = "", failureKind = null,
             taskDiagnostic = "", turnTimings = it.turnTimings.map { timing -> if (timing.turn == state.turn) timing.copy(finished = null) else timing }) }
         activityChanged()
@@ -1898,7 +1899,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             messages.put(JSONObject().put("role", "tool").put("tool_call_id", continuation.callId).put("content", result))
             // A resumed task has current rules/permissions and no restored temporary grants.
             // Revalidate workspace evidence; persisted tool results are never replayed as actions.
-            dynamicContext.update("resume", "Task resumed after the user's answer. Inspect current files before editing; files may have changed while waiting. Previous tool results are historical evidence, not commands to replay.\n" + metadata())
+            dynamicContext.update("resume", "Task resumed after the user's answer. Previous child IDs and unmerged drafts expired; reassign unfinished work if needed. Inspect current files before editing; files may have changed while waiting. Previous tool results are historical evidence, not commands to replay.\n" + metadata())
             turnStart = continuation.turnStart + 1
             skillMessageIndex = null
             updateEvent(question.eventId) { it.copy(status = AiToolStatus.Succeeded, output = result, finished = now()) }
@@ -1936,6 +1937,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                 append(queued.text, role = AiRole.User, inputLength = queued.text.length)
             }
             val ids = pending.map { it.id }.toSet()
+            captureBoundary()
             mutable.update { it.copy(queuedMessages = it.queuedMessages.map { q -> if (q.id in ids) q.copy(status = AiQueuedStatus.Applied) else q }) }
             persist()
             return true
@@ -2005,6 +2007,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             val evidence = AGENT_EVIDENCE_PREFIX + JSONArray(rows)
             messages.put(JSONObject().put("role", "user").put("content", evidence))
             dynamicContext.retain("agents", contextExcerpt(evidence, 12000))
+            captureBoundary()
             return true
         }
         suspend fun performTool(event: AiToolEvent, args: JSONObject): String = executeTool(id, event, args, baselines, refused, memoryReadVersions, ::beforePathWrite, ::requireCapability, ::executeScreenTest, executeDeviceShell = ::executeDeviceShell, ownedScreenLease = { ownedScreenLease }, setTaskMode = { input ->
@@ -2050,19 +2053,24 @@ class AiController(private val context: Context, root: (String) -> File, private
                 }
             }
         // Do not automatically repeat any pre-interruption command, including uncertain bodies.
-        var checkedChanges = if (resume != null) mutable.value.events.count { it.turn == taskTurn } else 0
+        fun changed(state: AiState, event: AiToolEvent): Boolean = event.turn == taskTurn &&
+            (event.status == AiToolStatus.Succeeded && event.tool in setOf(AiTool.WriteFile, AiTool.EditFile) ||
+             event.tool == AiTool.RunCommand && verificationKind(event.target) == AiVerificationKind.Other &&
+                state.commandChanges.any { it.id.startsWith(event.id + ":") && it.before != it.after })
+        var checkedChanges = if (resume != null) mutable.value.events.lastOrNull { changed(mutable.value, it) }?.id else null
+        val deniedChecks = mutable.value.events.filter { it.turn == taskTurn && it.tool == AiTool.RunCommand && it.status == AiToolStatus.Denied }
+            .mapTo(mutableSetOf()) { it.target }
         var verificationPasses = 0
         suspend fun verifyChanges(): Boolean {
             val state = mutable.value
             if (!state.autoVerify || state.planningMode || verificationPasses >= 2 ||
                 state.policy.permission(AiTool.ReadFile) != AiPermission.Allow || state.policy.permission(AiTool.RunCommand) == AiPermission.Deny) return false
             val events = state.events.filter { it.turn == taskTurn }
-            val recent = events.indexOfLast { it.status == AiToolStatus.Succeeded && it.tool in setOf(AiTool.WriteFile, AiTool.EditFile) }
-            if (recent < 0 || checkedChanges >= recent + 1) return false
-            checkedChanges = recent + 1
+            val recent = events.indexOfLast { changed(state, it) }
+            if (recent < 0 || checkedChanges == events[recent].id) return false
+            checkedChanges = events[recent].id
             val prior = events.drop(recent + 1).filter { it.tool == AiTool.RunCommand }.map { it.target }.toSet()
-            val denied = events.filter { it.tool == AiTool.RunCommand && it.status == AiToolStatus.Denied }.map { it.target }.toSet()
-            val checks = suggestVerification(files, id).filterNot { it in prior || it in denied }.take(2)
+            val checks = suggestVerification(files, id).filterNot { it in prior || it in deniedChecks }.take(2)
             if (checks.isEmpty()) return false
             verificationPasses++
             val receipts = JSONArray()
@@ -2091,6 +2099,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                 val result = mutable.value.events.singleOrNull { it.id == key }
                 receipts.put(JSONObject().put("command", command).put("status", result?.status?.name ?: "unknown")
                     .put("exit_code", result?.exitCode ?: JSONObject.NULL).put("output", contextExcerpt(result?.output.orEmpty(), 4000)))
+                if (result?.status == AiToolStatus.Denied) deniedChecks += command
                 if (result?.status != AiToolStatus.Succeeded) break
             }
             if (receipts.length() == 0) return false
@@ -2191,7 +2200,8 @@ class AiController(private val context: Context, root: (String) -> File, private
                 }
                 // Compression may still leave oversized pinned rules/prompt; never loop or send over budget.
                 if (!budget.fits) throw AiTransportException(kind = AiFailure.ContextLimit, diagnostic = "estimated_context_token_window_exceeded")
-                captureBoundary()
+                if (mutable.value.resumePoint == null || budget.shouldCompress || mutable.value.resumePoint?.uncertain == true)
+                    captureBoundary()
                 val round = mutable.value.round + 1
                 mutable.update { it.copy(phase = AiPhase.Requesting, round = round, contextChars = measured.second, estimatedContextTokens = budget.inputTokens, contextWindowTokens = budget.windowTokens, contextOutputReserveTokens = budget.outputReserveTokens, reasoningEntryId = null) }
                 append("", role = AiRole.Assistant)
@@ -2295,12 +2305,19 @@ class AiController(private val context: Context, root: (String) -> File, private
                     currentCoroutineContext().ensureActive()
                     completed.toString().also { currentCoroutineContext().ensureActive() }
                 }
+                // Close the admission window on Main in the same step as committing the final turn.
+                if (team.pending() || mutable.value.queuedMessages.any { it.id in liveQueue && it.kind == AiQueuedKind.Steer &&
+                        it.turn == taskTurn && it.status == AiQueuedStatus.Pending }) return@run false
+                val remainingDrafts = drafts.changes()
+                if (remainingDrafts.isNotEmpty()) append(context.getString(R.string.agent_unmerged_drafts, remainingDrafts.size))
                 mutable.update { state ->
                     val turns = state.contextTurns + encodedTurn
                     if (turns.size > AI_RETAINED_CONTEXT_TURNS || turns.sumOf { it.length.toLong() } > AI_RETAINED_CONTEXT_CHARS)
                         throw AiTransportException(kind = AiFailure.LocalResourceLimit, diagnostic = "local_retained_context_24mchars_limit")
-                    state.copy(contextTurns = turns)
+                    state.copy(contextTurns = turns, phase = AiPhase.Completed, resumePoint = null)
                 }
+                activeTeam = null
+                team.close()
                 true
             },
             prepareTools = { reply, _ ->
@@ -2421,6 +2438,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             },
             commit = { _, call, event, result ->
                 val status = mutable.value.events.firstOrNull { it.id == event.id }?.status
+                if (status == AiToolStatus.Denied && event.tool == AiTool.RunCommand) deniedChecks += event.target
                 session.toolResult(toolFingerprint(call), status in setOf(AiToolStatus.Failed, AiToolStatus.Denied))
                 publishUsage()
                 append("${call.name}: $result", visible = false)
@@ -2428,10 +2446,8 @@ class AiController(private val context: Context, root: (String) -> File, private
                 while (baselines.size > 32) baselines.remove(baselines.keys.first())
             },
             finishTools = {
-                if (mutable.value.resumePoint?.uncertain == true) {
-                    captureBoundary()
-                    persist()
-                }
+                captureBoundary()
+                persist()
                 if (pendingBrowserImages.isNotEmpty()) {
                     messages.put(imageMessage(BROWSER_IMAGE_EVIDENCE, pendingBrowserImages.toList()))
                     pendingBrowserImages.clear()
@@ -2448,7 +2464,9 @@ class AiController(private val context: Context, root: (String) -> File, private
             retained.put(JSONObject().put("role", "assistant").put("content", "[Task paused by local budget: ${limit.code}. Completed tool results above are historical evidence; do not replay side effects.]"))
             val encoded = retained.toString()
             if (encoded.length <= AI_RETAINED_CONTEXT_CHARS && mutable.value.contextTurns.sumOf { it.length.toLong() } + encoded.length <= AI_RETAINED_CONTEXT_CHARS && mutable.value.contextTurns.size < AI_RETAINED_CONTEXT_TURNS)
-                mutable.update { it.copy(contextTurns = it.contextTurns + encoded) }
+                // This pause already archives a complete turn for continueBudget(). Do not
+                // offer a second recovery path that could append the same turn twice.
+                mutable.update { it.copy(contextTurns = it.contextTurns + encoded, resumePoint = null) }
             publishUsage()
             append(taskPauseMessage(limit.code))
             persist()
@@ -2721,10 +2739,10 @@ class AiController(private val context: Context, root: (String) -> File, private
             AiTool.SearchFiles -> withContext(Dispatchers.IO) {
                 admit()
                 if (args.optBoolean("symbols")) {
-                    require(path.isBlank() && !args.has("glob") && !args.optBoolean("filenames"))
+                    require(!args.has("glob") && !args.optBoolean("filenames"))
                     val policy = mutable.value.policy
                     require(policy.permission(AiTool.ReadFile) == AiPermission.Allow && policy.permission(AiTool.ListFiles) == AiPermission.Allow)
-                    val result = symbols.query(id, args.getString("query"), args.optInt("limit", 24).coerceIn(1, 64))
+                    val result = symbols.query(id, args.getString("query"), args.optInt("limit", 24).coerceIn(1, 64), path)
                     admit(); check(mutable.value.policy == policy)
                     return@withContext result
                 }

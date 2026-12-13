@@ -52,6 +52,34 @@ class LocalSemanticRecallTest {
         assertEquals(input.toSet(), LocalSemanticRecall.rank(input, " ", now = now).toSet())
     }
 
+    @Test fun requestPrefixCannotPromoteAnUnrelatedLiteralMatchAboveTheIntendedAction() {
+        val opening = memory("open", "帮我打开编辑器").copy(title = "帮我打开文件", aliases = listOf("帮我"))
+        val building = memory("build", "Compile offline with Gradle").copy(title = "Android")
+        val items = listOf(opening, building)
+        assertEquals(listOf(building, opening), MemoryPolicy.recall(items, "帮我打包", now = now))
+        assertEquals(building.id, MemoryPolicy.context(items, "帮我打包").directory.first().id)
+        assertEquals(building, MemoryPolicy.recall(items, "可以帮我打包", now = now).first())
+        assertEquals(opening, MemoryPolicy.recall(items, "帮我", now = now).first())
+    }
+
+    @Test fun exactTitleAndAliasBeatFrequentBodyAndPartialNameMatches() {
+        val body = memory("body", "gradlew").copy(core = true)
+        val partial = memory("partial").copy(title = "Gradlew commands", core = true)
+        val alias = memory("alias").copy(aliases = listOf("gradlew"))
+        val title = memory("title").copy(title = "GradleW")
+        val hits = MemoryPolicy.recall(listOf(body, partial, alias, title), "  GRADLEW  ", now = now)
+        assertEquals(setOf(title, alias), hits.take(2).toSet())
+        assertEquals(setOf(body, partial), hits.drop(2).toSet())
+    }
+
+    @Test fun lexicalFallbackFindsIdentifierFragmentsAndBlankQueryRetainsImportanceOrder() {
+        val partial = memory("partial", "Use GradleWrapperMain")
+        val core = memory("core", "Review changes").copy(core = true)
+        val items = listOf(partial, core)
+        assertEquals(listOf(partial), MemoryPolicy.recall(items, "Wrapper Maven", now = now))
+        assertEquals(listOf(core, partial), MemoryPolicy.recall(items, "  ", now = now))
+    }
+
     @Test fun similarBodiesAreOnlySuggestionsWithinTheSameScopeAndCategory() {
         val original = memory("1", "Use Gradle to build Kotlin offline.").copy(workspaceId = "alpha")
         val candidate = original.copy(id = "new", title = "Offline build", content = "Compile Kotlin with Gradle offline!")

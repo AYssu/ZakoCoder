@@ -68,18 +68,21 @@ internal class AiAgentExecution(
                     "Draft staged. No workspace file has changed."
                 } else if (tool == AiTool.ReadFile && drafts.owns(child.id, path)) {
                     require(state().policy.permission(tool) == AiPermission.Allow)
-                    val text = drafts.read(child.id, path)
-                    if (text == null) "No existing file in this draft."
-                    else withContext(Dispatchers.Default) {
-                        if (args.has("start_line") || args.has("end_line")) {
-                            val start = args.optInt("start_line", 1)
-                            fileLineRange(text, start, args.optInt("end_line", start + 199))
-                        } else {
-                            val offset = args.optInt("offset", 0)
-                            val limit = args.optInt("limit", 16000)
-                            require(offset in 0..text.length && limit in 1..64000)
-                            text.substring(offset, minOf(text.length, offset + limit))
-                        }
+                    withContext(Dispatchers.Default) {
+                        drafts.readRange(child.id, path) { text ->
+                            if (args.has("start_line") || args.has("end_line")) {
+                                require(!args.has("offset") && !args.has("limit"))
+                                val start = args.optInt("start_line", 1)
+                                fileLineRange(text, start, args.optInt("end_line", start + 199))
+                            } else {
+                                val offset = args.optInt("offset", 0)
+                                val limit = args.optInt("limit", 15000)
+                                require(offset in 0..text.length && limit in 1..64000)
+                                val end = minOf(text.length, offset + minOf(limit, 15000))
+                                text.substring(offset, end) + if (offset > 0 || end != text.length)
+                                    "\n[Draft range $offset..<$end of ${text.length} characters]" else ""
+                            }
+                        } ?: "No existing file in this draft."
                     }
                 } else read(label, call)
             }, progress = { _, detail -> progress(child) { it.copy(rounds = detail.round, tools = detail.tools, errors = detail.errors) } })
