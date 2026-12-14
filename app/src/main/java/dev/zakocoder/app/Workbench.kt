@@ -861,6 +861,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
                     }
                 }
             }
+            runtime.projectEnvironment.forget(id)
             ai.deleteProjectHistory(id)
             withContext(Dispatchers.IO) { projectTasks.deleteProject(id) }
             if (ai.state.value.projectId == id) ai.select(null)

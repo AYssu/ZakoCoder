@@ -110,6 +110,11 @@ internal fun EnvironmentPage(workbench: Workbench, state: WorkbenchState, onTerm
                 startAction = { IconTile(Glyph.Projects, Modifier.size(38.dp)) },
                 bottomAction = { if (project != null) Box(Modifier.padding(top = 4.dp)) { ProjectKindsText(project) } })
         } }
+        if (project != null && !project.general) item(key = "package-cache:${project.id}") {
+            WorkbenchCard(Modifier.fillMaxWidth()) {
+                WorkspaceEnvironmentOption(workbench.runtime.projectEnvironment, project.id, state.installed && !state.busy && !workbench.ai.state.value.active)
+            }
+        }
         item { ToolBundleList(workbench, state, selectedBundles, { selectedBundles = it }, onTerminal) }
         if (project != null) {
             item { DetailGroup(stringResource(R.string.project_dependencies)) {

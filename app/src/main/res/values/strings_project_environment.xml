@@ -1,0 +1,6 @@
+<resources>
+    <string name="workspace_env_title">独立依赖缓存</string>
+    <string name="workspace_env_hint">为本工作区单独保存 npm、pip、Gradle、Go 和 Dart 依赖缓存，可能增加磁盘占用。新命令与新终端生效，Ubuntu 和工具版本仍共享。</string>
+    <string name="workspace_env_error">无法保存工作区缓存设置，请检查可用空间。</string>
+    <string name="workspace_env_reset">关闭后恢复共享缓存。独立缓存保留至移除工作区，项目文件不受影响。</string>
+</resources>
