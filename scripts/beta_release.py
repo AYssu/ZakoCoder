@@ -29,9 +29,14 @@ def release_changes(version, changelog=Path("CHANGELOG.md")):
     core, _, suffix = version.partition("-")
     text = changelog.read_text(encoding="utf-8")
     headings = list(re.finditer(r"^## (\d+\.\d+\.\d+(?:-(?:beta|rc)\.[1-9][0-9]*)?)(?:[ \t]+[^\n]*)?$", text, re.MULTILINE))
-    for heading in headings:
+    # A zero patch is normalized away by build_version (0.3.0 + 121417 -> 0.3.121417).
+    # Prefer an exact heading even when a different heading also matches a stamped form.
+    for heading in sorted(headings, key=lambda item: item[1] != version):
         base, _, base_suffix = heading[1].partition("-")
-        if suffix != base_suffix or not (core == base or re.fullmatch(re.escape(base) + r"\d{6}", core)):
+        prefix, patch = base.rsplit(".", 1)
+        stamped = (re.escape(base) + r"\d{6}" if patch != "0" else
+                   re.escape(prefix + ".") + r"(?:[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:[01]\d|2[0-3])")
+        if suffix != base_suffix or not (core == base or re.fullmatch(stamped, core)):
             continue
         following = re.search(r"^## ", text[heading.end():], re.MULTILINE)
         end = heading.end() + following.start() if following else len(text)

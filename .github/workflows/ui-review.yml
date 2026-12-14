@@ -8,6 +8,7 @@ on:
       - 'app/src/main/java/dev/zakocoder/app/floating/**'
       - 'app/src/androidTest/java/dev/zakocoder/app/ui/**'
       - '.github/workflows/ui-review.yml'
+      - '.github/actions/ui-failure/**'
 
 permissions:
   contents: read
@@ -19,7 +20,7 @@ concurrency:
 jobs:
   screenshots:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -64,8 +65,8 @@ jobs:
           adb -s emulator-5554 shell input keyevent 82
           # Injected key events expose a hardware keyboard; still exercise phone IME layouts.
           adb -s emulator-5554 shell settings put secure show_ime_with_hard_keyboard 1
-      - name: Verify navigation and streaming, capture both themes
-        id: core-ui
+      - name: Install isolated app and prepare UI permissions
+        id: install
         run: |
           set -euo pipefail
           adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
@@ -74,14 +75,49 @@ jobs:
           adb -s emulator-5554 shell appops set dev.zakocoder.app.runtimecheck SYSTEM_ALERT_WINDOW allow
           adb -s emulator-5554 shell cmd uimode night no
           adb -s emulator-5554 shell am start -W -n dev.zakocoder.app.runtimecheck/dev.zakocoder.app.MainActivity
-          classes='dev.zakocoder.app.ui.AppNavigationDeviceTest,dev.zakocoder.app.ui.RouteReturnDeviceTest,dev.zakocoder.app.ui.AiPresentationDeviceTest,dev.zakocoder.app.ui.LiveToolTransitionDeviceTest,dev.zakocoder.app.ui.ConversationEndFollowerDeviceTest,dev.zakocoder.app.ui.ArrivalTextDeviceTest,dev.zakocoder.app.ui.AiMessageStreamingDeviceTest,dev.zakocoder.app.ui.AiReadingBehaviorDeviceTest,dev.zakocoder.app.ui.AiSlashMenuDeviceTest,dev.zakocoder.app.ui.AiTurnUsageFooterDeviceTest,dev.zakocoder.app.ui.AiComposerUsageUiDeviceTest,dev.zakocoder.app.ui.AiPermissionModesUiDeviceTest,dev.zakocoder.app.ui.ModelBackPreviewDeviceTest,dev.zakocoder.app.ui.OnboardingNavigationDeviceTest,dev.zakocoder.app.ui.CommunityAboutDeviceTest,dev.zakocoder.app.AiConversationTransferDeviceTest,dev.zakocoder.app.ui.AiConversationTransferUiDeviceTest,dev.zakocoder.app.ui.EditorUpdatePolishDeviceTest,dev.zakocoder.app.ui.ModalExitDeviceTest,dev.zakocoder.app.ui.TerminalLayoutDeviceTest,dev.zakocoder.app.AiModelChoicesDeviceTest,dev.zakocoder.app.AiModelProbeProgressDeviceTest,dev.zakocoder.app.AiModelProbeResponseUiDeviceTest,dev.zakocoder.app.ui.DeviceRootUiDeviceTest,dev.zakocoder.app.ScreenTestUiDeviceTest,dev.zakocoder.app.ui.ExternalProxyUiDeviceTest,dev.zakocoder.app.ui.CapabilitySelectionDeviceTest,dev.zakocoder.app.ui.WorkbenchThemeDeviceTest,dev.zakocoder.app.TerminalClipboardDeviceTest,dev.zakocoder.app.CodexEnvironmentUiDeviceTest,dev.zakocoder.app.AiEnvironmentToolDeviceTest,dev.zakocoder.app.AiEnvironmentBridgeDeviceTest,dev.zakocoder.app.AiLiveReasoningUiDeviceTest,dev.zakocoder.app.UiConfigurationAuditDeviceTest'
-          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/instrumentation.txt
-          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/instrumentation.txt
+      - name: Verify navigation
+        id: navigation
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          classes='dev.zakocoder.app.ui.AppNavigationDeviceTest,dev.zakocoder.app.ui.RouteReturnDeviceTest,dev.zakocoder.app.ui.AiPresentationDeviceTest'
+          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/navigation.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/navigation.txt
           adb -s emulator-5554 shell cmd uimode night yes
+          trap 'adb -s emulator-5554 shell cmd uimode night no' EXIT
           adb -s emulator-5554 shell am instrument -w -r -e class dev.zakocoder.app.ui.AppNavigationDeviceTest dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/navigation-night.txt
           grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/navigation-night.txt
-      - name: Verify recent interaction, attachment and per-task recovery changes
-        if: ${{ !cancelled() && (steps.core-ui.outcome == 'success' || steps.core-ui.outcome == 'failure') }}
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.navigation.outcome == 'failure' }}
+        with:
+          group: navigation
+      - name: Verify streaming
+        id: streaming
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          classes='dev.zakocoder.app.ui.LiveToolTransitionDeviceTest,dev.zakocoder.app.ui.ConversationEndFollowerDeviceTest,dev.zakocoder.app.ui.ArrivalTextDeviceTest,dev.zakocoder.app.ui.AiMessageStreamingDeviceTest,dev.zakocoder.app.ui.AiReadingBehaviorDeviceTest,dev.zakocoder.app.ui.AiSlashMenuDeviceTest,dev.zakocoder.app.ui.AiTurnUsageFooterDeviceTest,dev.zakocoder.app.ui.AiComposerUsageUiDeviceTest,dev.zakocoder.app.ui.AiPermissionModesUiDeviceTest'
+          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/streaming.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/streaming.txt
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.streaming.outcome == 'failure' }}
+        with:
+          group: streaming
+      - name: Verify controls
+        id: controls
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          classes='dev.zakocoder.app.ui.ModelBackPreviewDeviceTest,dev.zakocoder.app.ui.OnboardingNavigationDeviceTest,dev.zakocoder.app.ui.CommunityAboutDeviceTest,dev.zakocoder.app.AiConversationTransferDeviceTest,dev.zakocoder.app.ui.AiConversationTransferUiDeviceTest,dev.zakocoder.app.ui.EditorUpdatePolishDeviceTest,dev.zakocoder.app.ui.ModalExitDeviceTest,dev.zakocoder.app.ui.TerminalLayoutDeviceTest,dev.zakocoder.app.AiModelChoicesDeviceTest,dev.zakocoder.app.AiModelProbeProgressDeviceTest,dev.zakocoder.app.AiModelProbeResponseUiDeviceTest,dev.zakocoder.app.ui.DeviceRootUiDeviceTest,dev.zakocoder.app.ScreenTestUiDeviceTest,dev.zakocoder.app.ui.ExternalProxyUiDeviceTest,dev.zakocoder.app.ui.CapabilitySelectionDeviceTest,dev.zakocoder.app.ui.WorkbenchThemeDeviceTest,dev.zakocoder.app.TerminalClipboardDeviceTest,dev.zakocoder.app.CodexEnvironmentUiDeviceTest,dev.zakocoder.app.AiEnvironmentToolDeviceTest,dev.zakocoder.app.AiEnvironmentBridgeDeviceTest,dev.zakocoder.app.AiLiveReasoningUiDeviceTest,dev.zakocoder.app.UiConfigurationAuditDeviceTest'
+          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/controls.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/controls.txt
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.controls.outcome == 'failure' }}
+        with:
+          group: controls
+      - name: Verify recent-changes
+        id: recent_changes
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -euo pipefail
           classes='dev.zakocoder.app.ui.MiuixControlsDeviceTest,dev.zakocoder.app.ui.CapabilityPermissionNavigationDeviceTest,dev.zakocoder.app.ui.CapabilityChildWindowDeviceTest,dev.zakocoder.app.ui.ComposerPasteDismissDeviceTest,dev.zakocoder.app.ui.WorkspaceHeaderReturnDeviceTest,dev.zakocoder.app.ui.MenuIconSpacingDeviceTest,dev.zakocoder.app.ui.MessageCopyPopupDeviceTest,dev.zakocoder.app.ui.AiMarkdownSelectionDeviceTest,dev.zakocoder.app.ui.InlineCodeBackgroundDeviceTest,dev.zakocoder.app.AiFileAttachmentStoreDeviceTest,dev.zakocoder.app.ai.AiAttachmentAccessDeviceTest,dev.zakocoder.app.AiAttachmentRecoveryDeviceTest,dev.zakocoder.app.IncomingFileSharesDeviceTest,dev.zakocoder.app.SharedStorageDeviceTest,dev.zakocoder.app.AiTurnStatisticsPersistenceDeviceTest'
@@ -96,20 +132,58 @@ jobs:
               adb -s emulator-5554 shell am force-stop dev.zakocoder.app.runtimecheck
             fi
           done
-      - name: Verify reported conversation and overlay regressions
-        if: ${{ !cancelled() && (steps.core-ui.outcome == 'success' || steps.core-ui.outcome == 'failure') }}
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.recent_changes.outcome == 'failure' }}
+        with:
+          group: recent-changes
+      - name: Verify feedback-regressions
+        id: feedback_regressions
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -euo pipefail
-          classes='dev.zakocoder.app.AiConversationDeleteDeviceTest,dev.zakocoder.app.AiProviderTransportDeviceTest,dev.zakocoder.app.AiResponsesTransportDeviceTest,dev.zakocoder.app.DeepSeekTransportDeviceTest,dev.zakocoder.app.ui.WorkspaceNavigationDeviceTest,dev.zakocoder.app.ui.ConversationDrawerDeleteUiDeviceTest,dev.zakocoder.app.ui.GeneralConversationDeviceTest,dev.zakocoder.app.ui.LocalFolderUiDeviceTest,dev.zakocoder.app.ui.GitCredentialsUiDeviceTest,dev.zakocoder.app.McpCredentialsUiDeviceTest,dev.zakocoder.app.ui.CrashReportsUiDeviceTest,dev.zakocoder.app.ui.AiInputLimitUiDeviceTest,dev.zakocoder.app.ui.ComposerDraftRestorationDeviceTest,dev.zakocoder.app.ui.ComposerSelectionScrollDeviceTest,dev.zakocoder.app.ui.AiDenseTranscriptDeviceTest,dev.zakocoder.app.ui.FloatingConversationDeviceTest,dev.zakocoder.app.AiModelSwitchDeviceTest,dev.zakocoder.app.AiLazyCheckpointDeviceTest,dev.zakocoder.app.AiAgentOptimizationDeviceTest#readOnlyBudgetResumeCannotAcquireWriteAccessAfterReload'
+          classes='dev.zakocoder.app.AiConversationDeleteDeviceTest,dev.zakocoder.app.AiProviderTransportDeviceTest,dev.zakocoder.app.AiResponsesTransportDeviceTest,dev.zakocoder.app.DeepSeekTransportDeviceTest,dev.zakocoder.app.ui.WorkspaceNavigationDeviceTest,dev.zakocoder.app.ui.ConversationDrawerDeleteUiDeviceTest,dev.zakocoder.app.ui.GeneralConversationDeviceTest,dev.zakocoder.app.ui.LocalFolderUiDeviceTest,dev.zakocoder.app.ui.GitCredentialsUiDeviceTest,dev.zakocoder.app.McpCredentialsUiDeviceTest,dev.zakocoder.app.ui.CrashReportsUiDeviceTest,dev.zakocoder.app.ui.AiInputLimitUiDeviceTest,dev.zakocoder.app.ui.ComposerDraftRestorationDeviceTest,dev.zakocoder.app.ui.ComposerSelectionScrollDeviceTest,dev.zakocoder.app.ui.AiDenseTranscriptDeviceTest,dev.zakocoder.app.AiModelSwitchDeviceTest,dev.zakocoder.app.AiLazyCheckpointDeviceTest,dev.zakocoder.app.AiAgentOptimizationDeviceTest#readOnlyBudgetResumeCannotAcquireWriteAccessAfterReload'
           adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/feedback-regressions.txt
           grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/feedback-regressions.txt
-      - name: Verify agent workspaces, memory, recovery and per-turn acceptance
-        if: ${{ !cancelled() && (steps.core-ui.outcome == 'success' || steps.core-ui.outcome == 'failure') }}
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.feedback_regressions.outcome == 'failure' }}
+        with:
+          group: feedback-regressions
+      - name: Verify floating
+        id: floating
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          classes='dev.zakocoder.app.ui.FloatingConversationDeviceTest'
+          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/floating.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/floating.txt
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.floating.outcome == 'failure' }}
+        with:
+          group: floating
+      - name: Verify agent-workflow
+        id: agent_workflow
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -euo pipefail
           classes='dev.zakocoder.app.AiAgentRecordsDeviceTest,dev.zakocoder.app.AiAsyncTeamDeviceTest,dev.zakocoder.app.AiSemanticHistoryDeviceTest,dev.zakocoder.app.AiTaskResumeDeviceTest,dev.zakocoder.app.AiDeliveryDeviceTest,dev.zakocoder.app.AiEvidencePruningDeviceTest,dev.zakocoder.app.AiCheckpointSelectionDeviceTest,dev.zakocoder.app.ui.AgentDeliveryUiDeviceTest,dev.zakocoder.app.ui.CheckpointSelectionUiDeviceTest,dev.zakocoder.app.ui.RecallUiDeviceTest,dev.zakocoder.app.ui.MemoryUpgradeUiDeviceTest,dev.zakocoder.app.ui.ConversationDrawerDeviceTest,dev.zakocoder.app.ui.GitWorkflowUiDeviceTest,dev.zakocoder.app.AiContextHistoryDeviceTest'
           adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/agent-workflow.txt
           grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/agent-workflow.txt
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.agent_workflow.outcome == 'failure' }}
+        with:
+          group: agent-workflow
+      - name: Verify task-center
+        id: task_center
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          classes='dev.zakocoder.app.WorkspaceTaskCenterDeviceTest,dev.zakocoder.app.AiServerReturnDeviceTest,dev.zakocoder.app.ui.AiRetryUiDeviceTest,dev.zakocoder.app.ui.ConversationFocusUiDeviceTest,dev.zakocoder.app.ToolBundleLayoutDeviceTest'
+          adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/task-center.txt
+          grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/task-center.txt
+      - uses: ./.github/actions/ui-failure
+        if: ${{ !cancelled() && steps.task_center.outcome == 'failure' }}
+        with:
+          group: task-center
       - name: Collect screenshots and stop emulator
         if: always()
         run: |
@@ -119,7 +193,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ui-review-${{ github.event.pull_request.number }}-${{ github.sha }}
+          name: ui-review-${{ github.event.pull_request.number }}-${{ github.sha }}-${{ github.run_attempt }}
           path: out/ui-review/
           if-no-files-found: error
           retention-days: 14
