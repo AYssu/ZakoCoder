@@ -63,6 +63,7 @@ class AiChatActionsUiDeviceTest {
         val state = AiState(turn = 1, turnTimings = listOf(AiTurnTiming(1, 1793480400000L, 1793480804000L)),
             requests = listOf(AiRequestLog(turn = 1, round = 1, inputTokens = 160000, outputTokens = 3000,
                 cachedTokens = 128000, elapsed = 62000, firstEvent = 2000)))
+        var version by mutableIntStateOf(1)
         var dialog by mutableStateOf(false)
         var edit by mutableStateOf(false)
         var confirmed by mutableStateOf(false)
@@ -83,6 +84,7 @@ class AiChatActionsUiDeviceTest {
                                 AiMessage(entry, "review", {}, {}, onEdit = { edit = true; dialog = true },
                                     onRetry = { edit = false; dialog = true }, onRequests = {})
                                 AiMessage(AiEntry("review-answer", "已检查当前改动。相关测试已执行，建议核对文件差异后再提交。", role = AiRole.Assistant, turn = 1), "review", {}, {})
+                                AiReplyPicker(version, 2, true) { index, delete -> check(!delete); version = index }
                                 AiTurnFooter(state, 1)
                             }
                             if (dialog) AiMessageRetryDialog(entry, edit, { dialog = false }, { confirmed = true; dialog = false })
@@ -98,6 +100,11 @@ class AiChatActionsUiDeviceTest {
                 text(it) == context.getString(R.string.ai_usage_input, "↑", "160K")
             } })
             capture(dark, "footer")
+            click(context.getString(R.string.ai_reply_previous))
+            await("previous version") { nodes { all -> all.any { text(it) == context.getString(R.string.ai_reply_position, 1, 2) } } }
+            click(context.getString(R.string.ai_reply_next))
+            await("latest version") { nodes { all -> all.any { text(it) == context.getString(R.string.ai_reply_position, 2, 2) } } }
+            assertFalse(confirmed)
             click(entry.text)
             await("message menu opens") { nodes { all -> all.any { text(it) == context.getString(R.string.ai_message_retry) } } }
             assertFalse(confirmed)

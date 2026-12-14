@@ -3,8 +3,15 @@
     <string name="ai_message_retry">重新生成</string>
     <string name="ai_message_requests">查看会话请求</string>
     <string name="ai_message_actions">消息操作</string>
-    <string name="ai_message_retry_title">从这轮重新生成？</string>
-    <string name="ai_message_retry_notice">将保留原会话，在新会话分支中重新发送本轮输入。文件、终端和外部操作不会回滚，模型可能再次执行操作；请核对后再确认。</string>
+    <string name="ai_message_retry_title">重新生成？</string>
+    <string name="ai_message_retry_notice">已执行的操作不会撤销，重新生成时可能再次执行。</string>
+    <string name="ai_message_retry_later">后续 %1$d 轮对话会保留在原版本，可随时切回。</string>
+    <string name="ai_reply_previous">上一个版本</string>
+    <string name="ai_reply_next">下一个版本</string>
+    <string name="ai_reply_position">%1$d/%2$d</string>
+    <string name="ai_reply_delete">删除此版本</string>
+    <string name="ai_reply_delete_detail">将删除这个版本及其全部后续对话，切换到相邻版本。项目文件不变。</string>
+    <string name="ai_reply_switch_failed">暂时无法切换版本，请稍后重试。</string>
     <string name="ai_message_edit_label">本轮输入</string>
     <string name="ai_message_retry_unavailable">暂时无法重新生成，请确认当前会话、模型和输入长度后重试。</string>
     <string name="ai_message_edit_limit">最多 16000 个字符；可先精简输入。</string>

@@ -30,6 +30,9 @@ import dev.zakocoder.app.ai.AiSlashCommandId
 import dev.zakocoder.app.ai.AiSlashCommands
 import dev.zakocoder.app.ai.AiSlashParseResult
 import dev.zakocoder.app.ai.AiRole
+import dev.zakocoder.app.ai.choiceAt
+import dev.zakocoder.app.ai.replyChoices
+import dev.zakocoder.app.ai.retryMayRepeatActions
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -78,7 +81,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     var commands by rememberSaveable(state.projectId, state.conversationId) { mutableStateOf(false) }
     var commandsTurn by rememberSaveable(state.projectId, state.conversationId) { mutableIntStateOf(0) }
     var checkpoints by remember { mutableStateOf(false) }
-    var retryTarget by remember(state.projectId, state.conversationId) { mutableStateOf<dev.zakocoder.app.ai.AiEntry?>(null) }
+    var retryTarget by remember(state.projectId, state.conversationId, state.replyPath) { mutableStateOf<dev.zakocoder.app.ai.AiEntry?>(null) }
     var editingMessage by remember { mutableStateOf(false) }
     var messageActionError by remember(state.projectId, state.conversationId) { mutableStateOf<Int?>(null) }
     var attaching by remember { mutableStateOf(false) }
@@ -351,7 +354,23 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     if (lastAnswers[entry.turn] == null && !(state.active && entry.turn == state.turn))
                         AiConversationChangeCard(state, entry.turn, workbench.editor.languages, workbench.ai::undo,
                             changeReads::checkpoints, changeReads::changes, compact = true)
-                    if (!((state.active || state.questionContinuation != null) && entry.turn == state.turn)) AiTurnFooter(state, entry.turn)
+                    if (!((state.active || state.questionContinuation != null) && entry.turn == state.turn)) {
+                        if (state.otherReplies.isNotEmpty()) {
+                            val choices = state.replyChoices(entry.turn)
+                            if (choices.size > 1) AiReplyPicker(choices.indexOf(state.choiceAt(entry.turn)), choices.size,
+                                !state.active && !state.permissionsLoading && !state.restoring && state.questionContinuation == null) { index, delete ->
+                                val projectId = state.projectId ?: return@AiReplyPicker
+                                val owner = state.conversationId
+                                uiScope.launch {
+                                    if (workbench.ai.switchReply(projectId, owner, entry.turn, entry.id, choices[index], delete)) {
+                                        messageActionError = null
+                                        follow = false
+                                    } else messageActionError = R.string.ai_reply_switch_failed
+                                }
+                            }
+                        }
+                        AiTurnFooter(state, entry.turn)
+                    }
                 }
                 }
             }
@@ -577,15 +596,20 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     retryTarget?.let { selected ->
         val ownerProject = state.projectId
         val ownerConversation = state.conversationId
-        AiMessageRetryDialog(selected, editingMessage, onDismiss = { retryTarget = null }, onConfirm = { text ->
+        val later = state.turn - selected.turn
+        val mayRepeat = state.retryMayRepeatActions(selected.turn)
+        val resend: (String?) -> Unit = { text ->
             retryTarget = null
             messageActionError = null
             if (ownerProject != null) uiScope.launch {
-                val sent = workbench.ai.retryTurn(ownerProject, ownerConversation, selected.turn, text)
+                val sent = workbench.ai.retryTurn(ownerProject, ownerConversation, selected.turn, text, selected.id)
                 if (sent) { follow = true }
                 else if (workbench.ai.state.value.let { it.projectId == ownerProject && it.conversationId == ownerConversation }) messageActionError = R.string.ai_message_retry_unavailable
             }
-        })
+        }
+        if (!editingMessage && selected.originalInput.length <= 16000 && later == 0 && !mayRepeat) {
+            LaunchedEffect(selected.id) { resend(null) }
+        } else AiMessageRetryDialog(selected, editingMessage, { retryTarget = null }, resend, later, mayRepeat)
     }
     if (taskCenterOpen) WorkspaceTaskPage(workbench) { taskCenterOpen = false }
     if (detailPanel == "agents") WorkbenchSheet(stringResource(R.string.ai_agent_settings), { detailPanel = null }) {

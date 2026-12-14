@@ -353,8 +353,13 @@ open class AiHistoryStore(private val directory: File) {
         val state = decode(json)
         val origin = json.optString("ownerProjectId")
         if (origin.isEmpty() || origin == projectId) return state
+        return state.afterMove().copy(otherReplies = state.otherReplies.map { it.afterMove() })
+    }
+
+    private fun AiState.afterMove(): AiState {
+        val state = this
         // Chat history and attachments travel; grants, old-root rollback and pending work don't.
-        return state.copy(resumePoint = null, autoVerify = false, agentRoutes = emptyMap(), checkpointId = null, changes = emptyList(), commandChanges = emptyList(),
+        return state.copy(resumePoint = null, autoVerify = false, agentRoutes = emptyMap(), checkpointId = null, replyCheckpoints = emptyMap(), changes = emptyList(), commandChanges = emptyList(),
             references = emptyList(), queuedMessages = emptyList(), questionContinuation = null,
             taskRecovery = "", recoveryNotes = (state.recoveryNotes + "This conversation was moved to another work directory. Previous tool outputs describe the previous directory. Inspect current files before acting; old rollback checkpoints and permissions do not transfer.").takeLast(4))
     }
@@ -434,26 +439,27 @@ open class AiHistoryStore(private val directory: File) {
                 require(json.getInt("schemaVersion") == 1 && AiImages.validId(json.getString("id")))
                 if (name != "selected.json") {
                     require(json.getString("id") == name.removeSuffix(".json"))
-                    val state = decode(json)
-                    state.timeline.forEach { entry -> references += entry.images.map { it.id } }
-                    state.questionContinuation?.let { pending ->
-                        val pendingMessages = JSONArray(pending.messages)
-                        repeat(pendingMessages.length()) { index ->
-                            val message = pendingMessages.getJSONObject(index)
-                            if (message.has("zako_images")) {
-                                require(message.getString("role") == "user")
-                                references += decodeAiImages(message.getJSONArray("zako_images")).map { it.id }
+                    val selected = decode(json)
+                    for (state in selected.otherReplies + selected) {
+                        state.timeline.forEach { entry -> references += entry.images.map { it.id } }
+                        state.questionContinuation?.let { pending ->
+                            val pendingMessages = JSONArray(pending.messages)
+                            repeat(pendingMessages.length()) { index ->
+                                val message = pendingMessages.getJSONObject(index)
+                                if (message.has("zako_images")) {
+                                    require(message.getString("role") == "user")
+                                    references += decodeAiImages(message.getJSONArray("zako_images")).map { it.id }
+                                }
                             }
                         }
-                    }
-                    val turns = json.getJSONArray("context")
-                    for (index in 0 until turns.length()) {
-                        val messages = turns.getJSONArray(index)
-                        for (messageIndex in 0 until messages.length()) {
-                            val message = messages.getJSONObject(messageIndex)
-                            if (message.has("zako_images")) {
-                                require(message.getString("role") == "user")
-                                references += decodeAiImages(message.getJSONArray("zako_images")).map { it.id }
+                        for (turn in state.contextTurns) {
+                            val messages = JSONArray(turn)
+                            for (messageIndex in 0 until messages.length()) {
+                                val message = messages.getJSONObject(messageIndex)
+                                if (message.has("zako_images")) {
+                                    require(message.getString("role") == "user")
+                                    references += decodeAiImages(message.getJSONArray("zako_images")).map { it.id }
+                                }
                             }
                         }
                     }
@@ -502,9 +508,11 @@ open class AiHistoryStore(private val directory: File) {
                 require(json.opt("schemaVersion") == 1 && AiFileAttachments.validId(json.getString("id")))
                 if (name != "selected.json") {
                     require(json.getString("id") == name.removeSuffix(".json"))
-                    val state = decode(json)
-                    references += state.fileAttachments.map { it.id }
-                    state.timeline.forEach { entry -> references += entry.inputReferences.mapNotNull { it.attachment?.id } }
+                    val selected = decode(json)
+                    for (state in selected.otherReplies + selected) {
+                        references += state.fileAttachments.map { it.id }
+                        state.timeline.forEach { entry -> references += entry.inputReferences.mapNotNull { it.attachment?.id } }
+                    }
                 }
             }
         }
@@ -514,7 +522,17 @@ open class AiHistoryStore(private val directory: File) {
     private val sources = listOf(R.string.ai_permission_default_rule, R.string.ai_permission_tool_rule,
         R.string.ai_permission_task_rule, R.string.ai_permission_rejected_rule, R.string.ai_permission_once_rule,
         R.string.ai_permission_yolo_rule, R.string.ai_edit_inherited_permission, R.string.ai_permission_mode_rule)
-    private fun encode(state: AiState): JSONObject = JSONObject().put("schemaVersion", 1).put("id", state.conversationId)
+    private fun encode(state: AiState): JSONObject = encodeLeaf(state).apply {
+        if (state.otherReplies.isNotEmpty()) put("otherReplies", JSONArray(state.otherReplies.map { leaf ->
+            require(leaf.conversationId == state.conversationId && leaf.otherReplies.isEmpty() && !leaf.active)
+            encodeLeaf(leaf)
+        }))
+    }
+
+    private fun encodeLeaf(state: AiState): JSONObject = JSONObject().put("schemaVersion", 1).put("id", state.conversationId)
+        .put("replyPath", JSONObject(state.replyPath.mapKeys { it.key.toString() }))
+        .put("replyCheckpoints", state.replyCheckpoints?.let { map -> JSONObject(map.mapKeys { it.key.toString() }) })
+        .put("contextTurnNumbers", JSONArray(state.contextTurnNumbers)).put("summaryThrough", state.summaryThrough)
         .put("title", (state.conversations.firstOrNull { it.id == state.conversationId }?.title?.takeIf { it.isNotBlank() } ?: state.timeline.firstOrNull { it.role == AiRole.User }?.text)?.replace('\n', ' ')?.take(80).orEmpty())
         .put("checkpointId", state.checkpointId).put("updated", System.currentTimeMillis()).put("turn", state.turn).put("active", state.active)
         .put("turnTimings", JSONArray(state.turnTimings.map { JSONObject().put("turn", it.turn).put("started", it.started).put("finished", it.finished) }))
@@ -591,6 +609,18 @@ open class AiHistoryStore(private val directory: File) {
     }
 
     private fun decode(json: JSONObject): AiState {
+        val selected = decodeLeaf(json)
+        if (!json.has("otherReplies")) return selected
+        val others = json.getJSONArray("otherReplies")
+        val paths = hashSetOf(selected.replyPath)
+        return selected.copy(otherReplies = List(others.length()) { index ->
+            val leaf = others.getJSONObject(index)
+            require(!leaf.has("otherReplies") && leaf.getString("id") == selected.conversationId && !leaf.getBoolean("active"))
+            decodeLeaf(leaf).also { require(paths.add(it.replyPath)) }
+        })
+    }
+
+    private fun decodeLeaf(json: JSONObject): AiState {
         // Additive v1 field: old records contain no plan; old readers ignore this field.
         val planArray = json.optJSONArray("plan") ?: JSONArray()
         require(planArray.length() <= 10)
@@ -732,7 +762,16 @@ open class AiHistoryStore(private val directory: File) {
             historyTrimmed = json.optBoolean("trimmed"), interrupted = json.getBoolean("active") && continuation == null,
             phase = if (continuation != null) AiPhase.AwaitingAnswer else if (json.getBoolean("active")) AiPhase.Cancelled else AiPhase.valueOf(json.getString("phase")))
         val restoredStatistics = state.retainedTurnStatistics()
-        val restoredState = state.copy(turnStatistics = restoredStatistics)
+        val path = json.optJSONObject("replyPath")?.let { map -> map.keys().asSequence().associate { key ->
+            key.toInt().also { require(it in 1..state.turn) } to map.getInt(key).also { require(it in 1 until Int.MAX_VALUE) }
+        } }.orEmpty()
+        val checkpoints = json.optJSONObject("replyCheckpoints")?.let { map -> map.keys().asSequence().associate { key ->
+            key.toInt().also { require(it in 1..state.turn) } to map.getString(key).also { require(UUID.fromString(it).toString() == it) }
+        } }
+        val numbers = json.optJSONArray("contextTurnNumbers")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty()
+        require(numbers.isEmpty() || numbers.size == turns.size && numbers.all { it in 1..state.turn } && numbers == numbers.sorted())
+        val restoredState = state.copy(turnStatistics = restoredStatistics, replyPath = path, replyCheckpoints = checkpoints,
+            contextTurnNumbers = numbers, summaryThrough = json.optInt("summaryThrough", -1).takeIf { it in 0..state.turn })
         validateFileOwnership(state)
         require(state.queuedMessages.all { it.turn <= state.turn })
         val interrupted = json.getBoolean("active") && continuation == null

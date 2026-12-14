@@ -21,6 +21,9 @@ data class AiChange(val path: String, val before: FileBaseline?, val after: File
 data class AiFileImportProgress(val name: String, val index: Int, val count: Int, val copied: Long, val total: Long?)
 data class AiState(val fileAttachments: List<AiFileAttachment> = emptyList(), val fileDraftIds: List<String> = emptyList(), val shareImport: AiFileImportProgress? = null, val projectId: String? = null, val checkpointId: String? = null, val references: List<AiReference> = emptyList(), val pendingImages: List<AiImageAttachment> = emptyList(), val imagesLoading: Boolean = false, val ruleSources: List<String> = emptyList(), val rulesLimited: Boolean = false, val restoring: Boolean = false, val workspaceRevision: Int = 0, val active: Boolean = false, val messages: List<String> = emptyList(),
     val conversationId: String = java.util.UUID.randomUUID().toString(), val turn: Int = 0,
+    val replyPath: Map<Int, Int> = emptyMap(), val otherReplies: List<AiState> = emptyList(),
+    val replyCheckpoints: Map<Int, String>? = null,
+    val contextTurnNumbers: List<Int> = emptyList(), val summaryThrough: Int? = null,
     val turnTimings: List<AiTurnTiming> = emptyList(),
     val turnStatistics: List<AiTurnStatistics> = emptyList(),
     val queuedMessages: List<AiQueuedMessage> = emptyList(),
@@ -713,7 +716,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         performConversationFork(conversation, turn)
     }.await()
 
-    private suspend fun performConversationFork(conversation: String, turn: Int, includeRetryInput: Boolean = false, readyToPublish: () -> Boolean = { true }): Boolean {
+    private suspend fun performConversationFork(conversation: String, turn: Int): Boolean {
         val current = mutable.value
         val project = current.projectId ?: return false
         if (current.active || current.restoring || current.permissionsLoading || current.permissionsSaving || current.historyError) return false
@@ -728,19 +731,10 @@ class AiController(private val context: Context, root: (String) -> File, private
                 history.save(project, current)
                 val source = if (conversation == current.conversationId) current else history.load(project, conversation).state
                 require(source?.conversationId == conversation)
-                val fork = source.forkBeforeTurn(turn, includeRetryInput)
+                val fork = source.forkBeforeTurn(turn)
                 AiHistoryStore.Loaded(fork, history.save(project, fork))
             } }
             if (sessionGeneration == generation && mutable.value.projectId == project) {
-                if (!readyToPublish()) {
-                    withContext(Dispatchers.IO) {
-                        history.select(project, current.conversationId)
-                        loaded.state?.conversationId?.let { history.delete(project, it) }
-                    }
-                    if (sessionGeneration == generation && mutable.value.projectId == project)
-                        mutable.update { it.copy(permissionsLoading = false) }
-                    return false
-                }
                 grants.clear(); toolGrants.clear(); decision = null
                 restore(loaded, current.policy)
                 true
@@ -1286,21 +1280,67 @@ class AiController(private val context: Context, root: (String) -> File, private
     }
     suspend fun imageThumbnail(image: AiImageAttachment): android.graphics.Bitmap = imageStore.thumbnail(image)
     /** Branch explicitly selected input, never truncate history or roll back filesystem effects. */
-    suspend fun retryTurn(project: String, conversation: String, turn: Int, replacement: String? = null): Boolean = scope.async {
+    private fun AiState.canChangeReply(project: String, conversation: String) =
+        projectId == project && conversationId == conversation && !active && !restoring && !imagesLoading &&
+            !permissionsLoading && !permissionsSaving && !historyError && questionContinuation == null &&
+            !imageMaintenance && queuedMessages.none { it.status == AiQueuedStatus.Pending }
+
+    suspend fun switchReply(project: String, conversation: String, turn: Int, entryId: String, choice: Int,
+        deleteCurrent: Boolean = false): Boolean = scope.async {
+        val current = mutable.value
+        if (!current.canChangeReply(project, conversation) || current.timeline.none { it.id == entryId && it.turn == turn } ||
+            choice == current.choiceAt(turn) || choice !in current.replyChoices(turn)) return@async false
+        val target = current.selectReply(turn, choice, deleteCurrent)
+        val generation = ++sessionGeneration
+        mutable.update { it.copy(permissionsLoading = true) }
+        try {
+            historyMutex.withLock {
+                if (generation != sessionGeneration) return@withLock false
+                val records = withContext(Dispatchers.IO) { history.save(project, target) }
+                if (generation != sessionGeneration) return@withLock false
+                grants.clear(); toolGrants.clear(); liveQueue.clear(); decision = null
+                restore(AiHistoryStore.Loaded(target, records), current.policy)
+                true
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { false }
+        finally { if (generation == sessionGeneration) mutable.update { it.copy(permissionsLoading = false) } }
+    }.await()
+
+    suspend fun retryTurn(project: String, conversation: String, turn: Int, replacement: String? = null,
+        expectedEntry: String? = null): Boolean = scope.async {
         val state = mutable.value
-        if (state.projectId != project || state.conversationId != conversation || state.active || state.restoring ||
-            state.imagesLoading || state.permissionsLoading || state.permissionsSaving || state.historyError ||
+        if (!state.canChangeReply(project, conversation) ||
             !state.configured || models.state.value.loading || models.state.value.saving || !canStartTask()) return@async false
         val entry = state.timeline.singleOrNull { it.turn == turn && it.role == AiRole.User } ?: return@async false
+        if (expectedEntry != null && entry.id != expectedEntry) return@async false
         val text = replacement ?: entry.originalInput
         if (text.length > 16000 || (text.isBlank() && entry.images.isEmpty())) return@async false
-        if (!performConversationFork(conversation, turn, includeRetryInput = true) {
-            canStartTask() && !models.state.value.loading && !models.state.value.saving && mutable.value.configured
-        }) return@async false
-        // No suspension between publishing the fork, attaching the original images and send's
-        // ownership check. Any existing composer references/images stay with their original draft.
-        mutable.update { it.copy(pendingImages = entry.images, references = entry.inputReferences) }
-        send(text)
+        val generation = ++sessionGeneration
+        mutable.update { it.copy(permissionsLoading = true) }
+        try {
+            // Keep the last durable selection intact until beginTask has admitted the new turn.
+            val base = historyMutex.withLock { withContext(Dispatchers.IO) {
+                history.save(project, state)
+                val owned = state.replyCheckpoints ?: checkpoints.list(project).filter {
+                    it.conversation == conversation && it.turn in 1..state.turn
+                }.distinctBy { it.turn }.associate { it.turn to it.id }
+                state.retryBefore(turn, owned)
+            } }
+            if (generation != sessionGeneration || mutable.value.configurationRevision != state.configurationRevision ||
+                !canStartTask() || !mutable.value.configured || models.state.value.loading || models.state.value.saving) return@async false
+            mutable.value = base.copy(pendingImages = entry.images, references = entry.inputReferences)
+            if (!beginTask(text, preserveQueue = false, keepReadOnly = true)) {
+                mutable.value = state
+                return@async false
+            }
+            mutable.update { current -> current.copy(references = state.references, pendingImages = state.pendingImages,
+                fileDraftIds = state.fileDraftIds, fileAttachments = (current.fileAttachments +
+                    state.fileAttachments.filter { it.id in state.fileDraftIds }).distinctBy { it.id }) }
+            true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { false }
+        finally { if (generation == sessionGeneration) mutable.update { it.copy(permissionsLoading = false) } }
     }.await()
 
     /** Bind every response to the exact project/conversation/question visible to the user. */
@@ -1538,7 +1578,8 @@ class AiController(private val context: Context, root: (String) -> File, private
                     currentCoroutineContext().ensureActive()
                     if (!owns() || mutable.value.phase == AiPhase.Stopping) throw CancellationException("Stale manual summary")
                     val proposed = mutable.value.copy(active = false, phase = AiPhase.Completed, contextSummary = summary.text,
-                        contextTurns = emptyList(), contextCompactions = current.contextCompactions + 1,
+                        contextTurns = emptyList(), contextTurnNumbers = emptyList(), summaryThrough = current.turn,
+                        contextCompactions = current.contextCompactions + 1,
                         contextChars = compressed.toString().length, estimatedContextTokens = budget.inputTokens,
                         contextWindowTokens = budget.windowTokens, contextOutputReserveTokens = budget.outputReserveTokens,
                         retryNotice = "", error = "")
@@ -2324,7 +2365,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                     val turns = state.contextTurns + encodedTurn
                     if (turns.size > AI_RETAINED_CONTEXT_TURNS || turns.sumOf { it.length.toLong() } > AI_RETAINED_CONTEXT_CHARS)
                         throw AiTransportException(kind = AiFailure.LocalResourceLimit, diagnostic = "local_retained_context_24mchars_limit")
-                    state.copy(contextTurns = turns, phase = AiPhase.Completed, resumePoint = null)
+                    state.copy(contextTurns = turns, contextTurnNumbers = state.contextNumbersWith(taskTurn), phase = AiPhase.Completed, resumePoint = null)
                 }
                 activeTeam = null
                 team.close()
@@ -2476,7 +2517,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             if (encoded.length <= AI_RETAINED_CONTEXT_CHARS && mutable.value.contextTurns.sumOf { it.length.toLong() } + encoded.length <= AI_RETAINED_CONTEXT_CHARS && mutable.value.contextTurns.size < AI_RETAINED_CONTEXT_TURNS)
                 // This pause already archives a complete turn for continueBudget(). Do not
                 // offer a second recovery path that could append the same turn twice.
-                mutable.update { it.copy(contextTurns = it.contextTurns + encoded, resumePoint = null) }
+                mutable.update { it.copy(contextTurns = it.contextTurns + encoded, contextTurnNumbers = it.contextNumbersWith(it.turn), resumePoint = null) }
             publishUsage()
             append(taskPauseMessage(limit.code))
             persist()
@@ -2516,7 +2557,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         if (mutable.value.checkpointId != null) return
         val owner = mutable.value
         val key = withContext(Dispatchers.IO) { checkpoints.begin(id, owner.conversationId, owner.turn) }
-        mutable.update { it.copy(checkpointId = key) }
+        mutable.update { it.copy(checkpointId = key, replyCheckpoints = it.replyCheckpoints?.plus(owner.turn to key)) }
         try { persist() }
         catch (error: Throwable) {
             mutable.update { if (it.checkpointId == key) it.copy(checkpointId = null) else it }
@@ -2614,7 +2655,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         currentCoroutineContext().ensureActive()
         if (epoch != requestEpoch || !mutable.value.active || mutable.value.phase == AiPhase.Stopping)
             throw CancellationException("Stale compacted context")
-        mutable.update { it.copy(estimatedContextTokens = budget.inputTokens, contextWindowTokens = budget.windowTokens, contextOutputReserveTokens = budget.outputReserveTokens, contextSummary = summary.text, contextTurns = emptyList(), contextCompactions = it.contextCompactions + 1, contextChars = compacted.third) }
+        mutable.update { it.copy(estimatedContextTokens = budget.inputTokens, contextWindowTokens = budget.windowTokens, contextOutputReserveTokens = budget.outputReserveTokens, contextSummary = summary.text, contextTurns = emptyList(), contextTurnNumbers = emptyList(), summaryThrough = it.turn, contextCompactions = it.contextCompactions + 1, contextChars = compacted.third) }
         persist()
         append(context.getString(R.string.ai_context_compacted_tokens, beforeTokens, budget.inputTokens))
         return result

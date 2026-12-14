@@ -33,27 +33,43 @@ class AiMessageRetryDeviceTest {
         main { assertTrue(ai.send(text)) }
         await { !ai.state.value.active }; assertEquals(AiPhase.Completed, ai.state.value.phase)
     }
-    @Test(timeout = 90000) fun retryBranchesBeforeSelectedTurnAndPreservesOriginalAndCurrentFiles() = runBlocking {
+    @Test(timeout = 90000) fun retryKeepsOneConversationAcrossReloadAndRestoresEachContinuation() = runBlocking {
         AiDeviceTest.Fixture(base).use { f ->
             lateinit var ai: AiController
             main { ai = controller(f); ai.select("a") }; ready(ai)
             f.enqueue("first answer"); send(ai, "first input")
             f.enqueue("old second answer"); send(ai, "second input")
+            f.enqueue("old third answer"); send(ai, "third input")
             val original = ai.state.value.conversationId
             val file = File(f.root, "project-a/source.txt").apply { writeText("user current content") }
             f.enqueue("new second answer")
             assertTrue(ai.retryTurn("a", original, 2))
             await { !ai.state.value.active }
             val state = ai.state.value
-            assertNotEquals(original, state.conversationId)
+            assertEquals(original, state.conversationId)
+            assertEquals(listOf(original), state.conversations.map { it.id })
             assertEquals(2, state.turn)
             assertEquals(listOf("first input", "second input"), state.timeline.filter { it.role == AiRole.User }.map { it.text })
             assertFalse(state.timeline.any { it.text == "old second answer" })
             assertTrue(state.timeline.any { it.text == "new second answer" })
             assertEquals("user current content", file.readText())
+            assertFalse(state.contextTurns.any { "old third answer" in it || "old second answer" in it })
+            assertTrue(state.contextTurns.any { "first answer" in it })
+            f.enqueue("new third answer"); send(ai, "new third input")
+            main { ai = controller(f); ai.select("a") }; ready(ai)
+            suspend fun choose(choice: Int, delete: Boolean = false) {
+                val user = ai.state.value.timeline.single { it.role == AiRole.User && it.turn == 2 }
+                assertTrue(ai.switchReply("a", original, 2, user.id, choice, delete))
+                assertEquals(listOf(original), f.history.listConversations("a").map { it.id })
+            }
+            choose(0)
+            assertTrue(ai.state.value.timeline.any { it.text == "old third answer" })
+            assertFalse(ai.state.value.timeline.any { it.text == "new third answer" })
+            choose(1, delete = true)
             val saved = withContext(Dispatchers.IO) { f.history.load("a", original).state!! }
-            assertTrue(saved.timeline.any { it.text == "old second answer" })
-            assertEquals(3, f.server.requestCount)
+            assertTrue(saved.timeline.any { it.text == "new third answer" })
+            assertTrue(saved.otherReplies.isEmpty())
+            assertEquals(5, f.server.requestCount)
         }
     }
     @Test(timeout = 90000) fun editedRetryUsesReplacementAndRejectsStaleOwnerAndOversizedInputWithoutFork() = runBlocking {
@@ -72,7 +88,8 @@ class AiMessageRetryDeviceTest {
             assertEquals("edited input", ai.state.value.timeline.single { it.role == AiRole.User }.text)
             assertEquals(2, f.server.requestCount)
             val saved = withContext(Dispatchers.IO) { f.history.load("a", original).state!! }
-            assertEquals("original", saved.timeline.single { it.role == AiRole.User }.text)
+            assertEquals("edited input", saved.timeline.single { it.role == AiRole.User }.text)
+            assertEquals("original", saved.otherReplies.single().timeline.single { it.role == AiRole.User }.text)
         }
     }
     @Test(timeout = 90000) fun retryPreservesLongReferencesAndOriginalInputAfterHistoryReload() = runBlocking {
@@ -99,7 +116,27 @@ class AiMessageRetryDeviceTest {
         }
     }
 
-    @Test(timeout = 90000) fun retryBecomingBusyDuringForkSaveRestoresOriginalSelectionWithoutAnExtraBranchOrRequest() = runBlocking {
+    @Test(timeout = 90000) fun retryAtConversationLimitDoesNotAllocateAnotherSlot() = runBlocking {
+        AiDeviceTest.Fixture(base).use { f ->
+            repeat(19) { f.history.save("a", AiState()) }
+            val original = AiState()
+            f.history.save("a", original)
+            lateinit var ai: AiController
+            main { ai = controller(f); ai.select("a") }; ready(ai)
+            f.enqueue("first"); send(ai, "input")
+            repeat(2) {
+                f.enqueue("retry $it")
+                assertTrue(ai.retryTurn("a", original.conversationId, 1))
+                await { !ai.state.value.active }
+            }
+            val loaded = f.history.load("a")
+            assertEquals(20, loaded.conversations.size)
+            assertEquals(original.conversationId, loaded.state!!.conversationId)
+            assertEquals(2, loaded.state!!.otherReplies.size)
+        }
+    }
+
+    @Test(timeout = 90000) fun retryBecomingBusyDuringSaveKeepsOriginalSelectionWithoutAnExtraRequest() = runBlocking {
         AiDeviceTest.Fixture(base).use { f ->
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -107,13 +144,10 @@ class AiMessageRetryDeviceTest {
             val blocked = AtomicBoolean(false)
             val allowed = AtomicBoolean(true)
             val originalId = AtomicReference<String>()
-            val unpublishedFork = AtomicReference<String>()
             val history = object : AiHistoryStore(File(f.root, "retry-controlled-history")) {
                 override fun save(projectId: String, state: AiState): List<AiConversation> {
                     val saved = super.save(projectId, state)
-                    // Persist a real fork first, then hold publication while another operation becomes busy.
-                    if (armed.get() && state.conversationId != originalId.get() && blocked.compareAndSet(false, true)) {
-                        unpublishedFork.set(state.conversationId)
+                    if (armed.get() && state.conversationId == originalId.get() && blocked.compareAndSet(false, true)) {
                         entered.countDown()
                         check(release.await(15, TimeUnit.SECONDS)) { "Fork test release timed out" }
                     }
@@ -134,8 +168,7 @@ class AiMessageRetryDeviceTest {
                 armed.set(true)
                 val pending = async { ai.retryTurn("a", original.conversationId, 1) }
                 retry = pending
-                withContext(Dispatchers.IO) { assertTrue("Retry must reach the persisted-fork boundary", entered.await(15, TimeUnit.SECONDS)) }
-                assertNotEquals(original.conversationId, unpublishedFork.get())
+                withContext(Dispatchers.IO) { assertTrue("Retry must reach the save boundary", entered.await(15, TimeUnit.SECONDS)) }
                 assertEquals("The uncommitted fork must not replace the displayed owner", original.conversationId, ai.state.value.conversationId)
                 assertTrue(ai.state.value.permissionsLoading)
                 allowed.set(false)
@@ -148,9 +181,9 @@ class AiMessageRetryDeviceTest {
                 assertEquals(1, f.server.requestCount)
                 val after = withContext(Dispatchers.IO) { history.load("a") }
                 assertEquals("Persisted selected pointer returns to the original", original.conversationId, after.state!!.conversationId)
-                assertEquals("The temporary fork is deleted, not retained as an extra conversation",
+                assertEquals("Retry does not allocate an extra conversation",
                     before.conversations.map { it.id }.toSet(), after.conversations.map { it.id }.toSet())
-                assertFalse(after.conversations.any { it.id == unpublishedFork.get() })
+                assertTrue(after.state!!.otherReplies.isEmpty())
                 assertEquals(original.timeline, after.state!!.timeline)
             } finally {
                 release.countDown()
