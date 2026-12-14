@@ -148,6 +148,8 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     val focusRequest by workbench.ai.conversationFocus.collectAsStateWithLifecycle()
     var highlightedEntry by remember(state.projectId, state.conversationId) { mutableStateOf<String?>(null) }
     var revealedRequest by remember(state.projectId, state.conversationId) { mutableStateOf<dev.zakocoder.app.ai.AiConversationFocus?>(null) }
+    var matchedText by remember(state.projectId, state.conversationId) { mutableStateOf<Pair<String, IntRange>?>(null) }
+    matchedText?.let { (body, range) -> AiFullText(body, range) { matchedText = null } }
     LaunchedEffect(focusRequest?.requestId, state.projectId, state.conversationId, state.restoring, state.permissionsLoading, displayActivity.entries, pageInteractive) {
         val request = focusRequest ?: return@LaunchedEffect
         if (!pageInteractive || request.projectId != state.projectId || request.conversationId != state.conversationId || state.restoring || state.permissionsLoading) return@LaunchedEffect
@@ -161,6 +163,15 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
             // then brings its own output into view after the existing expansion animation.
             androidx.compose.runtime.withFrameNanos { }
             listState.scrollToItem(index)
+            request.sourceRange?.let { range ->
+                val entry = state.timeline.firstOrNull { it.id == request.entryId }
+                val body = entry?.let {
+                    if (it.role == AiRole.User) it.text.take((it.inputLength ?: it.text.substringBefore("\n\n[Referenced ").length).coerceIn(0, it.text.length))
+                    else it.text
+                }
+                if (body != null && !range.isEmpty() && range.first >= 0 && range.last < body.length) matchedText = body to range
+                else messageActionError = R.string.ai_message_retry_unavailable
+            }
         } else if (request.entryId.isNotBlank()) messageActionError = R.string.ai_message_retry_unavailable
         workbench.ai.consumeConversationFocus(request.requestId)
     }
@@ -230,9 +241,11 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         if (state.error.isNotEmpty()) Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (!state.active && state.resumePoint != null && state.questionContinuation == null) {
             if (state.resumePoint?.uncertain == true) Text(stringResource(R.string.ai_resume_uncertain), style = MaterialTheme.typography.bodySmall)
-            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
+            ResumeProgressBar(state, onChanges = { detailPanel = "changes" }, onLog = { event ->
+                state.projectId?.let { workbench.ai.focusConversationEntry(it, state.conversationId, event) }
+            }, onAgents = { detailPanel = "agents" }) {
                 if (!workbench.ai.resumeInterrupted()) messageActionError = R.string.ai_command_unavailable
-            }, enabled = !state.historyError && !state.restoring) { Text(stringResource(R.string.ai_resume_task)) }
+            }
         } else if (!state.active && state.taskDiagnostic.startsWith("task_budget:")) WorkbenchTextButton(onClick = { workbench.ai.continueBudget() }, enabled = !state.historyError) {
             Text(stringResource(R.string.ai_budget_continue))
         }

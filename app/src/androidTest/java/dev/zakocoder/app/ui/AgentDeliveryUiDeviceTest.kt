@@ -53,6 +53,38 @@ class AgentDeliveryUiDeviceTest {
     @Test(timeout = 150000) fun dayDeliveryFixture() = review(false)
     @Test(timeout = 150000) fun nightDeliveryFixture() = review(true)
 
+    @Test fun interruptedProgressLinksToReceiptsWithoutRestartingTask() {
+        val event = AiToolEvent("event", "call", AiTool.RunCommand, AiTool.RunCommand.wire, "{}", "", "PRIVATE_COMMAND",
+            status = AiToolStatus.Incomplete, turn = 1)
+        val write = event.copy(id = "write", tool = AiTool.WriteFile, name = AiTool.WriteFile.wire,
+            status = AiToolStatus.Succeeded, target = "src/main.kt")
+        val snapshot = AiState(projectId = project, turn = 1, events = listOf(write, event), phase = AiPhase.Failed,
+            timeline = listOf(AiEntry(write.id, toolId = write.id, turn = 1), AiEntry(event.id, toolId = event.id, turn = 1)),
+            agentRecords = listOf(AiAgentRecord("worker", "parent", 1, "worker", workerTask, drafts = listOf("src/draft.kt"))))
+        for (dark in listOf(false, true)) ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val selected = java.util.concurrent.atomic.AtomicReference<String>()
+            scenario.onActivity { activity ->
+                ui.configureSystemBars(activity, dark)
+                activity.setContent { WorkbenchMiuixTheme(dark) {
+                    Surface(Modifier.fillMaxSize().systemBarsPadding()) {
+                        Column(Modifier.padding(16.dp)) { ResumeProgressBar(snapshot, { error("unexpected change request") },
+                            selected::set, { error("unexpected agent request") }, { error("must not resume") }) }
+                    }
+                } }
+            }
+            val label = listOf(R.string.resume_writes, R.string.resume_checks, R.string.resume_drafts)
+                .joinToString(" · ") { context.getString(it, 1) }
+            ui.await("summary") { ui.has(label) }
+            ui.click(label)
+            val receipt = context.getString(R.string.resume_operation, 1, context.getString(AiTool.RunCommand.label), context.getString(event.status.label))
+            ui.await("interrupted receipt") { ui.has(receipt) && ui.has(context.getString(R.string.resume_expired, 1)) }
+            assertFalse(ui.has(event.target))
+            ui.capture("agent-delivery/" + (if (dark) "night" else "day") + "-resume-progress")
+            ui.click(receipt)
+            ui.await("opens only selected receipt") { selected.get() == event.id }
+        }
+    }
+
     private fun seed(f: AiDeviceTest.Fixture, directory: File): AiToolEvent = runBlocking(Dispatchers.IO) {
         val conversation = UUID.randomUUID().toString()
         val snapshots = AiCheckpoints(f.history.checkpointDirectory) { directory }

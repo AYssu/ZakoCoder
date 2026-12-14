@@ -1,0 +1,26 @@
+<resources>
+    <string name="request_server_log">服务端返回</string>
+    <string name="request_server_id">服务端 ID：%1$s</string>
+    <string name="request_client_diagnostic">本地诊断：%1$s</string>
+    <string name="request_return_error">服务端返回错误</string>
+    <string name="request_failed_short">请求失败</string>
+    <string name="request_status_http">%1$s · HTTP %2$d</string>
+    <string name="request_status_elapsed">%1$d ms</string>
+    <string name="request_owner_main">主助手</string>
+    <string name="request_scope">第 %1$d 轮 · %2$s · 第 %3$d 次尝试</string>
+    <string name="request_no_connection">未收到服务端响应</string>
+    <string name="request_no_body">服务端未返回正文</string>
+    <string name="request_not_retained">本次未保留返回原文</string>
+    <string name="request_incomplete">响应未接收完整</string>
+    <string name="request_waiting">等待服务端返回…</string>
+    <string name="request_log_partial">中断前收到的正文</string>
+    <string name="request_return_clipped">返回日志超出保留上限，部分内容已截断</string>
+    <string name="request_tools_only">仅返回工具调用，未返回文本</string>
+    <string name="request_section_info">请求信息与用量</string>
+    <string name="request_section_retry">重试记录</string>
+    <string name="request_section_timing">时间线与统计</string>
+    <string name="request_dns_failed">无法解析模型服务的域名</string>
+    <string name="request_tls_failed">与模型服务建立安全连接失败</string>
+    <string name="request_connect_failed">未能连接到模型服务</string>
+    <string name="request_log_copy_failed">复制失败，请长按选择部分内容。</string>
+</resources>

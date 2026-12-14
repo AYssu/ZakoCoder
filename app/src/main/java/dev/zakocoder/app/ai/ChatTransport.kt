@@ -232,6 +232,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
         AiRequestHeaders.validate(config.requestHeaders)
         val redactor = AiLogRedactor(config.key, config.requestHeaders.values)
         fun clean(value: String): String = redactor.clean(value)
+        val returns = ServerReturnCollector(redactor)
         val started = System.nanoTime()
         fun elapsed() = (System.nanoTime() - started) / 1000000
         var record = AiRequestLog(model = clean(config.model), origin = AiConfigStore.endpoint(config.endpoint).toHttpUrl().let { "${it.scheme}://${it.host}:${it.port}" },
@@ -262,7 +263,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
         }
         val imageMessages = wireImageMessages(messages, imageData)
         val wireMessages = AiProtocolHistory.messages(imageMessages.messages, config)
-        val diagnosticMessages = AiProtocolHistory.messages(imageMessages.diagnosticMessages, config)
+        val diagnosticMessages by lazy(LazyThreadSafetyMode.NONE) { AiProtocolHistory.messages(imageMessages.diagnosticMessages, config) }
         var address = ""
         val body = try {
             address = AiProviderRouting.requestUrl(config)
@@ -292,22 +293,26 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
             throw mapped
         }
         val payload = body.toString()
-        val diagnosticPayload = AiChatReasoning.diagnostic(when (config.protocol) {
+        // Large text-only requests would rebuild and parse an entire second provider payload
+        // just to discard the bulk of it. Keep the byte count and the explicit omission marker.
+        val omitPreview = payload.length > 240000 && (0 until messages.length()).none { messages.getJSONObject(it).has("zako_images") }
+        val diagnosticPayload = if (omitPreview) "" else AiChatReasoning.diagnostic(when (config.protocol) {
             AiApiProtocol.Responses -> AiResponsesWire.diagnostic(AiResponsesWire.request(config, diagnosticMessages, tools, forceTool).also { AiServiceRequestPolicy.apply(config, it, cacheKey) })
             AiApiProtocol.Anthropic -> AiAnthropicWire.diagnostic(body)
             AiApiProtocol.Gemini -> AiGeminiWire.diagnostic(body)
             AiApiProtocol.ChatCompletions -> JSONObject(body.toString()).put("messages", scrubChatDiagnosticReasoning(diagnosticMessages))
         }).toString()
-        update { it.copy(request = clean(diagnosticPayload).take(240000), requestBytes = payload.toByteArray().size,
-            truncated = diagnosticPayload.length > 240000 || imageMessages.omitted > 0) }
-        if (payload.toByteArray().size > AI_REQUEST_MAX_BYTES) { update { it.copy(complete = true, failure = AiFailure.LocalResourceLimit, diagnostic = "local_request_32mib_limit") }; throw AiTransportException(kind = AiFailure.LocalResourceLimit, diagnostic = "local_request_32mib_limit") }
+        val bytes = payload.toByteArray(Charsets.UTF_8)
+        update { it.copy(request = clean(diagnosticPayload).take(240000), requestBytes = bytes.size,
+            truncated = omitPreview || diagnosticPayload.length > 240000 || imageMessages.omitted > 0) }
+        if (bytes.size > AI_REQUEST_MAX_BYTES) { update { it.copy(complete = true, failure = AiFailure.LocalResourceLimit, diagnostic = "local_request_32mib_limit") }; throw AiTransportException(kind = AiFailure.LocalResourceLimit, diagnostic = "local_request_32mib_limit") }
         // Resolve before enqueueing: transport errors are classified by the existing failure kinds.
         val http = try { clientFor(proxy) } catch (_: IllegalArgumentException) {
             update { it.copy(complete = true, failure = AiFailure.Network, diagnostic = "invalid_proxy") }
             throw AiTransportException(kind = AiFailure.Network, diagnostic = "invalid_proxy")
         }
         val request = AiProviderRouting.headers(Request.Builder().url(address), config)
-            .post(payload.toRequestBody("application/json".toMediaType())).build()
+            .post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation {
@@ -324,24 +329,30 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         val reply = response.use {
-                            update { item -> item.copy(status = it.code) }
+                            returns.identify(it.header("x-request-id") ?: it.header("request-id") ?: it.header("x-goog-request-id"))
+                            update { item -> item.copy(status = it.code, serverReturn = returns.snapshot("")) }
                             val originalSource = it.body?.source()
                             val capture = if (probeResponse != null && originalSource != null)
                                 AiProbeResponseCapture(originalSource, redactor) else null
                             val source = capture?.source ?: originalSource
                             try {
                                 if (!it.isSuccessful) {
-                                    // Only explicit connection tests read rejected bodies. Keep the HTTP failure
-                                    // even when its body is missing, malformed, too large or interrupted.
-                                    if (capture != null) try { source?.request(AiProbeResponseCapture.LIMIT + 1) }
-                                    catch (_: IOException) { /* Preserve status classification and any partial body. */ }
+                                    if (capture != null) {
+                                        try { source?.request(AiProbeResponseCapture.LIMIT + 1) }
+                                        catch (_: IOException) { /* Keep the original HTTP classification. */ }
+                                    } else {
+                                        returns.inspect { returns.rejected(source) }
+                                        update { item -> if (item.complete) item else item.copy(serverReturn = returns.snapshot("")) }
+                                    }
                                     throw AiTransportException.http(it.code, AiRetryPolicy.retryAfterMillis(it.header("Retry-After")))
                                 }
                                 if (source == null) throw AiTransportException(diagnostic = "missing_body")
                                 if (config.parameters.service.streaming) {
-                                    readProvider(source, call, config, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
+                                    val fallback = capture ?: AiProbeResponseCapture(source, redactor)
+                                    readProvider(if (capture == null) fallback.source else source, call, config, returns, fallback,
+                                        ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
                                 } else {
-                                    readComplete(source, call, config, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
+                                    readComplete(source, call, config, returns, ::elapsed, ::clean, ::update, delta, reasoningDelta, toolDelta)
                                 }
                             } finally {
                                 capture?.result()?.let { preview -> probeResponse?.invoke(preview.body, preview.truncated) }
@@ -359,7 +370,8 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
         }
     }
     /** Typed provider events share request ownership, logging, cancellation and retry boundaries. */
-    private fun readProvider(source: okio.BufferedSource, call: Call, config: AiConfig, elapsed: () -> Long,
+    private fun readProvider(source: okio.BufferedSource, call: Call, config: AiConfig, returns: ServerReturnCollector,
+        fallback: AiProbeResponseCapture, elapsed: () -> Long,
         clean: (String) -> String, update: ((AiRequestLog) -> AiRequestLog) -> Unit,
         delta: (String) -> Unit, reasoningDelta: (String) -> Unit, toolDelta: (List<AiCallDraft>) -> Unit): AiReply {
         var firstEvent: Long? = null; var firstText: Long? = null
@@ -381,8 +393,9 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
             lastPublished = now
             toolDelta(drafts)
             val previewLimit = 16000 + ((config.requestHeaders.values + config.key).maxOfOrNull { it.length * 2 } ?: 0) + 1024
+            val publicText = stream.text
             val preview = buildString {
-                append(stream.text.take(previewLimit))
+                append(publicText.take(previewLimit))
                 for (draft in drafts) {
                     if (length >= previewLimit) break
                     append("\n${draft.name}: ")
@@ -393,7 +406,9 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
                 val point = AiStreamPoint(now, events, stream.textChars + stream.argumentChars, bytes)
                 val points = if (record.points.lastOrNull()?.ms?.let { ms -> now / 1000 > ms / 1000 } != false)
                     (record.points + point).takeLast(256) else record.points.dropLast(1) + point
+                if (record.complete) return@update record
                 record.copy(firstEvent = firstEvent, firstText = firstText, events = events, textChars = stream.textChars,
+                    serverReturn = returns.snapshot(publicText, drafts.isNotEmpty() || stream.argumentChars > 0),
                     argumentChars = stream.argumentChars, bytes = bytes, inputTokens = stream.inputTokens,
                     outputTokens = stream.outputTokens, cachedTokens = stream.cachedTokens, finish = stream.finish,
                     response = clean(preview).take(16000), truncated = record.truncated || stream.textChars + stream.argumentChars > 16000 || record.points.size >= 256,
@@ -409,7 +424,13 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
             }
             firstEvent = firstEvent ?: elapsed(); events++
             val hadDrafts = drafts.isNotEmpty()
-            stream.accept(JSONObject(data))
+            val event = try { JSONObject(data) } catch (e: org.json.JSONException) {
+                returns.inspect { returns.document(data) }; throw e
+            }
+            try { stream.accept(event) } catch (e: Exception) {
+                if (e !is CancellationException) returns.inspect { returns.event(event) }
+                throw e
+            }
             if (call.isCanceled()) throw AiTransportException(kind = AiFailure.Cancelled, diagnostic = "cancelled")
             publish(force = !hadDrafts && drafts.isNotEmpty())
         }
@@ -420,10 +441,13 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
                 if (data.isNotEmpty()) dispatch(data)
             }
             return stream.reply()
+        } catch (e: Exception) {
+            if (events == 0 && e !is CancellationException && !call.isCanceled()) returns.inspect { fallback.rejectedDocument(returns) }
+            throw e
         } finally { publish(force = true) }
     }
 
-    private fun readComplete(source: okio.BufferedSource, call: Call, config: AiConfig, elapsed: () -> Long,
+    private fun readComplete(source: okio.BufferedSource, call: Call, config: AiConfig, returns: ServerReturnCollector, elapsed: () -> Long,
         clean: (String) -> String, update: ((AiRequestLog) -> AiRequestLog) -> Unit,
         delta: (String) -> Unit, reasoningDelta: (String) -> Unit, toolDelta: (List<AiCallDraft>) -> Unit): AiReply {
         // Bound the complete document before allocating a JSON tree; cancellation closes the socket.
@@ -431,16 +455,35 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
         if (source.buffer.size > AI_REQUEST_MAX_BYTES)
             throw AiTransportException(kind = AiFailure.OutputLimit, diagnostic = "response_document_limit")
         val bytes = source.buffer.size
-        val parser = org.json.JSONTokener(source.readUtf8())
-        val body = parser.nextValue() as? JSONObject ?: throw AiTransportException(diagnostic = "invalid_response_structure")
-        if (parser.nextClean() != '\u0000') throw AiTransportException(diagnostic = "invalid_response_structure")
-        val stream = AiCompleteResponse.decode(config.protocol, body) { observed ->
-            val now = elapsed()
-            update { it.copy(firstEvent = now, events = 1, bytes = bytes,
-                inputTokens = observed.inputTokens, outputTokens = observed.outputTokens,
-                cachedTokens = observed.cachedTokens, finish = observed.finish) }
+        val raw = source.readUtf8()
+        val parser = org.json.JSONTokener(raw)
+        val body = try {
+            val parsed = parser.nextValue() as? JSONObject ?: throw AiTransportException(diagnostic = "invalid_response_structure")
+            if (parser.nextClean() != '\u0000') throw AiTransportException(diagnostic = "invalid_response_structure")
+            parsed
+        } catch (e: Exception) {
+            if (e !is CancellationException) {
+                returns.inspect { returns.document(raw) }
+                update { if (it.complete) it else it.copy(serverReturn = returns.snapshot("")) }
+            }
+            throw e
         }
-        val reply = stream.reply()
+        val stream: AiProviderStream
+        val reply = try {
+            stream = AiCompleteResponse.decode(config.protocol, body) { observed ->
+                val now = elapsed()
+                update { it.copy(firstEvent = now, events = 1, bytes = bytes,
+                    inputTokens = observed.inputTokens, outputTokens = observed.outputTokens,
+                    cachedTokens = observed.cachedTokens, finish = observed.finish) }
+            }
+            stream.reply()
+        } catch (e: Exception) {
+            if (e !is CancellationException) {
+                returns.inspect { returns.event(body) }
+                update { if (it.complete) it else it.copy(serverReturn = returns.snapshot("")) }
+            }
+            throw e
+        }
         if (call.isCanceled()) throw AiTransportException(kind = AiFailure.Cancelled, diagnostic = "cancelled")
         val now = elapsed()
         // No partial JSON response or unvalidated tool drafts can reach the conversation.
@@ -450,6 +493,7 @@ class ChatTransport(private val client: OkHttpClient = OkHttpClient.Builder().fo
         update { it.copy(firstEvent = now, firstText = now.takeIf { reply.text.isNotEmpty() }, events = 1,
             bytes = bytes, textChars = stream.textChars, argumentChars = stream.argumentChars,
             inputTokens = stream.inputTokens, outputTokens = stream.outputTokens, cachedTokens = stream.cachedTokens,
+            serverReturn = returns.snapshot(reply.text, reply.calls.isNotEmpty()),
             finish = stream.finish, response = clean(reply.text).take(16000),
             truncated = it.truncated || reply.text.length > 16000,
             points = listOf(AiStreamPoint(now, 1, stream.textChars + stream.argumentChars, bytes))) }

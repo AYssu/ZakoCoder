@@ -92,7 +92,7 @@ class AiDiagnosticsDeviceTest {
                 assertNotNull(log.firstText); assertTrue("Elapsed must include first text", log.elapsed >= log.firstText!!); assertTrue("Multiple time buckets: ${log.points}", log.points.size > 1)
                 assertFalse(log.encode().toString().contains("test-only-placeholder"))
                 assertTrue(log.request.contains("[REDACTED]")); assertTrue(log.response.contains("[REDACTED]"))
-                assertEquals(log, f.history.load("metrics").state!!.requests.single())
+                assertEquals(log.copy(serverReturn = null), f.history.load("metrics").state!!.requests.single())
             }
         }
     }

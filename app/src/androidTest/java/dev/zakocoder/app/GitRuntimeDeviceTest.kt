@@ -2,6 +2,7 @@ package dev.zakocoder.app
 
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.git.ProjectGit
+import dev.zakocoder.app.git.queryPullRequests
 import dev.zakocoder.app.runtime.PrivateFiles
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -12,6 +13,31 @@ import java.io.File
 
 /** Exercises production Git commands in an isolated real guest repository, never a user repository. */
 class GitRuntimeDeviceTest {
+    @Test fun pullRequestCommandRunsInUbuntuWithNonInteractiveFlags() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZakoApplication
+        val workbench = app.workbench
+        val settings = withTimeout(15000) { workbench.state.first { !it.loading } }.settings
+        assumeTrue("Requires verification Ubuntu", app.packageName.endsWith(".runtimecheck") && workbench.runtime.isInstalled())
+        val repo = "https://github.com/example/demo.git"
+        // A guest-local stub verifies the real runtime/argument boundary without accessing a user account.
+        val fixture = """
+            gh() {
+              test "${'$'}GH_PROMPT_DISABLED" = 1 || exit 1
+              test "${'$'}1 ${'$'}2 ${'$'}3 ${'$'}4" = 'pr list --repo github.com/example/demo' || exit 1
+              test "${'$'}5" = '--head' && test "${'$'}6" = "feat/user's" || exit 1
+              printf '%s\n' '[]'
+            }
+        """.trimIndent()
+        val result = queryPullRequests(repo, "feat/user's") { script ->
+            workbench.runtime.execute("$fixture\n$script", null, settings)
+        }
+        assertEquals(R.string.git_pr_empty, result.notice)
+        val missing = queryPullRequests(repo, "main") { script ->
+            workbench.runtime.execute("PATH=/nonexistent\n$script", null, settings)
+        }
+        assertEquals(R.string.git_pr_missing, missing.notice)
+    }
+
     @Test fun realBranchesConflictResolutionAndIndex() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ZakoApplication
         val workbench = app.workbench

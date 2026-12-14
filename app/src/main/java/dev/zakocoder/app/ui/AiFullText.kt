@@ -13,17 +13,38 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import dev.zakocoder.app.R
+import kotlinx.coroutines.flow.first
 
 /** A snapshot of already received text, never a request to fetch or execute anything. */
 @Composable
-internal fun AiFullText(text: String, close: () -> Unit) {
+internal fun AiFullText(text: String, match: IntRange? = null, close: () -> Unit) {
     val pages = remember(text) { AiTextPages.ranges(text) }
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+    val initial = remember(pages, match) { pages.indexOfFirst { match != null && match.first in it }.coerceAtLeast(0) }
+    var selected by rememberSaveable { mutableIntStateOf(initial) }
     val page = selected.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val range = pages.getOrNull(page)
     val scroll = rememberScrollState()
-    LaunchedEffect(page) { scroll.scrollTo(0) }
+    val highlight = MaterialTheme.colorScheme.primaryContainer
+    val ink = MaterialTheme.colorScheme.onPrimaryContainer
+    val content = remember(text, range, match, highlight, ink) { buildAnnotatedString {
+        if (range != null) {
+            append(text.substring(range))
+            if (match != null && match.last >= range.first && match.first <= range.last) {
+                addStyle(SpanStyle(background = highlight, color = ink), maxOf(match.first - range.first, 0),
+                    minOf(match.last, range.last) + 1 - range.first)
+            }
+        }
+    } }
+    var destination by remember(page) { mutableIntStateOf(if (page == initial && match != null) -1 else 0) }
+    LaunchedEffect(page, destination) {
+        if (destination >= 0) {
+            if (destination > 0) snapshotFlow { scroll.maxValue }.first { it != Int.MAX_VALUE }
+            scroll.scrollTo(destination)
+        }
+    }
     AiFullScreen(stringResource(R.string.ai_full_text_title), close) {
         Text(stringResource(R.string.ai_full_text_snapshot), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -32,8 +53,13 @@ internal fun AiFullText(text: String, close: () -> Unit) {
         val pageLabel = stringResource(R.string.ai_full_text_body)
         SelectionContainer(Modifier.weight(1f).fillMaxWidth()) {
             Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
-                Text(range?.let { text.substring(it) }.orEmpty(), Modifier.fillMaxWidth().semantics { contentDescription = pageLabel },
-                    style = MaterialTheme.typography.bodyMedium)
+                Text(content, Modifier.fillMaxWidth().semantics { contentDescription = pageLabel },
+                    style = MaterialTheme.typography.bodyMedium, onTextLayout = { layout ->
+                        if (destination < 0 && match != null && range != null && match.first in range) {
+                            val line = layout.getLineForOffset(match.first - range.first)
+                            destination = layout.getLineTop((line - 2).coerceAtLeast(0)).toInt()
+                        }
+                    })
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

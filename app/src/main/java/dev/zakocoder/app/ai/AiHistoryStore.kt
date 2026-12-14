@@ -151,8 +151,9 @@ open class AiHistoryStore(private val directory: File) {
     }
 
     /** Project only visible messages, never request bodies, referenced files or reasoning. */
-    internal fun semanticCandidates(projects: List<String>, exclude: String?, check: () -> Unit): AiConversationSearchResult {
-        val rows = java.util.PriorityQueue<AiConversationSearchHit>(compareBy { it.updated })
+    internal fun semanticCandidates(projects: List<String>, exclude: String?, query: String = "", check: () -> Unit): AiConversationSearchResult {
+        val passage = dev.zakocoder.app.memory.LocalSemanticRecall.PassageQuery(query)
+        val rows = java.util.PriorityQueue<AiConversationSearchHit>(compareBy<AiConversationSearchHit> { it.sourceRange != null }.thenBy { it.updated })
         var bytes = 0L; var skipped = 0; var scanned = 0; var partial = projects.size > 1024
         for (projectId in projects.distinct().take(1024)) {
             check()
@@ -193,9 +194,14 @@ open class AiHistoryStore(private val directory: File) {
                         val text = if (kind == AiConversationSearchKind.User) body.take(e.optInt("inputLength", body.substringBefore("\n\n[Referenced ").length).coerceIn(0, body.length)) else body
                         if (text.isBlank() || dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(text) ||
                             dev.zakocoder.app.memory.MemoryPolicy.containsSensitive(title)) continue
-                        if (text.length > 1800) partial = true
-                        pending += AiConversationSearchHit(projectId, file.nameWithoutExtension, e.getString("id").take(100),
-                            title, updated, kind, if (text.length > 1800) text.take(900) + " … " + text.takeLast(900) else text, -1, -1)
+                        val hit = AiConversationSearchHit(projectId, file.nameWithoutExtension, e.getString("id").take(100),
+                            title, updated, kind, "", -1, -1)
+                        val match = if (text.length > 300) passage.locate(text, check) else null
+                        if (match != null) pending += hit.passage(text, match)
+                        else {
+                            if (text.length > 1800) partial = true
+                            pending += hit.copy(snippet = if (text.length > 1800) text.take(900) + " … " + text.takeLast(900) else text)
+                        }
                     }
                     for (row in pending) { rows.add(row); if (rows.size > 1024) { rows.poll(); partial = true } }
                     scanned++

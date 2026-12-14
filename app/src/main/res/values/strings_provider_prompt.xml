@@ -2,7 +2,7 @@
     <string name="ai_provider_prompt_title">系统提示词</string>
     <string name="ai_provider_prompt_field">自定义指令（选填）</string>
     <string name="ai_provider_prompt_hint">为当前服务商配置补充语言、代码风格或工作习惯。留空使用默认编码规则；工具权限和审批仍按应用设置执行。</string>
-    <string name="ai_provider_prompt_privacy">随对话发送给当前服务，请求详情中可查看。请勿填写密钥或密码。</string>
+    <string name="ai_provider_prompt_privacy">随对话发送给当前服务。请勿填写密钥或密码。</string>
     <string name="ai_provider_prompt_count">%1$d / %2$d 字符</string>
     <string name="ai_provider_prompt_too_long">提示词超过字符上限，请缩短后保存。</string>
     <string name="ai_provider_context_label">上下文窗口</string>

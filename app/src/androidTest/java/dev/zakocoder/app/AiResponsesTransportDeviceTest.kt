@@ -43,7 +43,7 @@ class AiResponsesTransportDeviceTest {
             assertNotNull(reply.responsesOutput)
             assertEquals("Responses", log!!.apiProtocol); assertTrue(log!!.complete); assertNull(log!!.failure)
             assertEquals(31L, log!!.inputTokens); assertEquals(7L, log!!.outputTokens); assertEquals(11L, log!!.cachedTokens)
-            assertEquals(log, AiRequestLog.decode(log!!.encode()))
+            assertEquals(log!!.copy(serverReturn = null), AiRequestLog.decode(log!!.encode()))
             val request = requireNotNull(f.server.takeRequest(2, TimeUnit.SECONDS))
             assertEquals("/v1/responses", request.path)
             val wire = JSONObject(request.body.readUtf8())

@@ -153,6 +153,45 @@ internal object LocalSemanticRecall {
 
     private val phrases = concepts.keys.filter { it.length > 2 && it.first().isHan() }.groupBy { it.first() }
 
+    /** Keep one useful passage per message. No second corpus or durable copy of the history. */
+    internal class PassageQuery(query: String) {
+        private val literal = query.trim().take(200)
+        private val wanted = terms(literal.lowercase(Locale.ROOT), MemoryPolicy.MAX_SEARCH_TERMS)
+
+        fun locate(text: String, check: () -> Unit): IntRange? {
+            if (literal.isBlank()) return null
+            check()
+            val exact = text.indexOf(literal, ignoreCase = true)
+            if (exact >= 0) return exact until exact + literal.length
+            if (wanted.isEmpty()) return null
+            var best: IntRange? = null
+            var score = 0
+            // Overlap adjacent windows so intent terms either side of a boundary can vote together.
+            var offset = 0
+            while (offset < text.length) {
+                check()
+                val end = minOf(offset + 300, text.length)
+                val chunk = text.substring(offset, end)
+                val matches = terms(chunk.lowercase(Locale.ROOT), 320).intersect(wanted)
+                if (matches.size > score) {
+                    val token = matches.first()
+                    val forms = aliasesByConcept[token] ?: listOf(token)
+                    val found = forms.mapNotNull { form ->
+                        val at = chunk.indexOf(form, ignoreCase = true)
+                        if (at < 0) null else (offset + at until offset + at + form.length)
+                    }.minByOrNull { it.first }
+                    if (found != null) { best = found; score = matches.size }
+                    if (score == wanted.size) break
+                }
+                if (end == text.length) break
+                offset += 200
+            }
+            return best
+        }
+    }
+
+    private val aliasesByConcept = concepts.keys.groupBy { concepts.getValue(it) }
+
     private fun terms(text: String, limit: Int): Set<String> {
         if (text.isEmpty()) return emptySet()
         val terms = LinkedHashSet<String>()

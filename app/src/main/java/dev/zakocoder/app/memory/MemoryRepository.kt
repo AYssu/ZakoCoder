@@ -120,7 +120,7 @@ internal class MemoryRepository(private val directory: File) {
 
     private fun encodeEntry(e: AgentMemory): JSONObject = JSONObject().put("id", e.id).put("title", e.title)
         .put("content", e.content).put("source", e.source).put("createdAt", e.createdAt).put("updatedAt", e.updatedAt)
-        .put("enabled", e.enabled).put("core", e.core).put("pending", e.pending).put("category", e.category.name)
+        .put("enabled", e.enabled).put("outdated", e.outdated).put("core", e.core).put("pending", e.pending).put("category", e.category.name)
         .put("workspaceId", e.workspaceId ?: JSONObject.NULL).put("aliases", JSONArray(e.aliases)).put("revision", e.version)
         .put("operation", e.operation.name).put("targetId", e.targetId ?: JSONObject.NULL)
         .put("expectedVersion", e.expectedVersion ?: JSONObject.NULL).put("relatedIds", JSONArray(e.relatedIds))
@@ -151,7 +151,8 @@ internal class MemoryRepository(private val directory: File) {
                     versions.keys().asSequence().associateWith { key -> versions.getString(key) }
                 }.orEmpty(), conflict = if (expectedSchema == 1) false else e.getBoolean("conflict"),
                 evidence = if (expectedSchema == 1) "" else e.optString("evidence", ""),
-                rationale = if (expectedSchema == 1) "" else e.optString("rationale", ""))
+                rationale = if (expectedSchema == 1) "" else e.optString("rationale", ""),
+                outdated = expectedSchema != 1 && e.has("outdated") && (e.get("outdated") as? Boolean ?: throw IllegalArgumentException()))
         }
         val settings = if (expectedSchema == 1) MemorySettings() else root.getJSONObject("settings").let {
             require(it.get("automaticEnabled") is Boolean && it.get("autoApply") is Boolean)

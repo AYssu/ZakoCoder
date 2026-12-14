@@ -91,7 +91,7 @@ class RecallUiDeviceTest {
                                             }
                                             withContext(Dispatchers.Default) { candidates.semanticMatches(text, 60) }
                                         },
-                                        onHit = { id, conversation, entry -> opened.set(Triple(id, conversation, entry)) },
+                                        onHit = { opened.set(Triple(it.projectId, it.conversationId, it.entryId)) },
                                         onDismiss = {})
                                 }
                             }

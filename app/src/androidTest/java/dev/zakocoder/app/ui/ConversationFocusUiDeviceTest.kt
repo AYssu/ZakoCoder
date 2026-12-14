@@ -63,6 +63,7 @@ class ConversationFocusUiDeviceTest {
                     add(AiEntry("tool-matched", toolId = "event-matched", turn = 1))
                     add(AiEntry("reasoning-matched", text = "已核对文件。", role = AiRole.Assistant,
                         reasoning = "公开内容预览。\nPUBLIC_REASONING_AUTO_REVEAL", turn = 1))
+                    add(AiEntry("long-match", "段落内容\n".repeat(340) + "MID_MARKER\n" + "后续段落\n".repeat(300), role = AiRole.Assistant, turn = 1))
                     repeat(24) { add(AiEntry("later-$it", "后续消息 $it：保留足够滚动距离。", role = AiRole.Assistant, turn = 1)) }
                 }, events = listOf(tool("event-first", "Unmatched neighboring output"),
                     tool("event-matched", "TOOL_OUTPUT_AUTO_REVEAL")))
@@ -98,6 +99,15 @@ class ConversationFocusUiDeviceTest {
                     await("User can collapse the revealed reasoning") { !has("公开内容预览。\nPUBLIC_REASONING_AUTO_REVEAL") }
                     withContext(Dispatchers.Main) { wb.ai.focusConversationEntry(project.id, conversation, "reasoning-matched") }
                     await("A new request reopens the same item") { has("公开内容预览。\nPUBLIC_REASONING_AUTO_REVEAL") }
+                    val hit = wb.ai.recallConversations(listOf(project.id), "MID_MARKER").hits.first()
+                    assertEquals("long-match", hit.entryId)
+                    withContext(Dispatchers.Main) { wb.ai.focusConversationEntry(project.id, conversation, hit.entryId, hit.sourceRange) }
+                    await("Matching passage in the visible full text page") { nodes { all -> all.any { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { value ->
+                            value.spanStyles.any { value.text.substring(it.start, it.end) == "MID_MARKER" }
+                        } == true
+                    } } }
+                    capture(if (dark) "night-passage" else "day-passage")
                     assertEquals("Navigation must not send model requests", 0, fixture.server.requestCount)
                 }
             }

@@ -46,7 +46,7 @@ class ConversationSearchUiDeviceTest {
                                     AiConversationSearchHit("fixture", "conversation", "answer", "修复构建问题", 1000,
                                         AiConversationSearchKind.Assistant, "已经解决 Gradle 编译错误", 5, 11)), scannedConversations = 1)
                             }
-                        }, onHit = { p, c, e -> opened.set(Triple(p, c, e)) }, onDismiss = {})
+                        }, onHit = { opened.set(Triple(it.projectId, it.conversationId, it.entryId)) }, onDismiss = {})
                     }
                 }
             } }

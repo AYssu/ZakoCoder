@@ -25,6 +25,7 @@ internal fun ProjectGitPage(workbench: Workbench, projectId: String, close: () -
     }
     GitWorkflowContent(state, close, GitWorkflowActions(
         refresh = workbench.git::refresh,
+        queryPr = { url, branch -> workbench.git.pullRequests(projectId, url, branch) },
         initialize = workbench.git::initialize,
         stage = workbench.git::stage,
         unstage = workbench.git::unstage,

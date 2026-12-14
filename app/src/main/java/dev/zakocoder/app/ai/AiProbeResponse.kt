@@ -24,6 +24,12 @@ internal class AiProbeResponseCapture(source: BufferedSource, private val redact
         }
     }.buffer()
 
+    /** Malformed 200 responses can be plain error pages instead of SSE. Never expose wire frames. */
+    fun rejectedDocument(returns: ServerReturnCollector) {
+        val raw = prefix.clone().readUtf8().trimStart()
+        if (raw.isNotBlank()) returns.document(raw, received > LIMIT)
+    }
+
     fun result(): AiProbeResponse {
         val text = redactor.clean(prefix.clone().readUtf8())
         return AiProbeResponse(text.take(4000), received > LIMIT || text.length > 4000)

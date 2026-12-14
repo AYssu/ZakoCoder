@@ -23,6 +23,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.MainActivity
 import dev.zakocoder.app.R
 import dev.zakocoder.app.ai.AiRequestLog
+import dev.zakocoder.app.ai.AiServerReturn
+import dev.zakocoder.app.ai.AiFailure
 import dev.zakocoder.app.ai.AiState
 import dev.zakocoder.app.warmDeviceActivity
 import org.junit.Assert.*
@@ -83,6 +85,8 @@ class AiRetryUiDeviceTest {
             status = 200, complete = true, finish = "stop", inputTokens = 4800, outputTokens = 320,
             retryGroup = "retry-review", attempt = 2, maxAttempts = 3, retryDelayMs = 1200,
             retryReason = "idle_timeout")
+        val success = request.copy(serverReturn = AiServerReturn(text = "已完成本次修改。"))
+        val sample = mutableStateOf(success)
         val committed = AtomicBoolean()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
@@ -98,7 +102,7 @@ class AiRetryUiDeviceTest {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 AiRetryStatus(notice)
-                                AiRequestsPanel(AiState(conversationId = "retry-review", requests = listOf(request)), Modifier.weight(1f))
+                                AiRequestsPanel(AiState(conversationId = "retry-review", requests = listOf(sample.value)), Modifier.weight(1f))
                             }
                         }
                     }
@@ -108,6 +112,7 @@ class AiRetryUiDeviceTest {
             await("retry fixture composition committed") { committed.get() && has(notice) }
             capture(dark, "retrying")
             click(context.getString(R.string.ai_request_row, 1, 1))
+            click(context.getString(R.string.request_section_retry))
             await("retry details committed") { has(attemptText) && has(groupText) }
             // Keep the attempt and previous interruption reason visible in the actual details view.
             nodes { all ->
@@ -129,6 +134,27 @@ class AiRetryUiDeviceTest {
                 }
             }
             capture(dark, "retry-request")
+            click(context.getString(R.string.request_section_retry))
+            val rejected = request.copy(status = 400, failure = AiFailure.Http, request = "PRIVATE_PROMPT",
+                serverReturn = AiServerReturn(error = "Unsupported parameter: temperature\nThis model only accepts the default value.", requestId = "req_example"))
+            instrumentation.runOnMainSync { sample.value = rejected }
+            await("show actual reason") { has(rejected.serverReturn!!.error) }
+            assertFalse(has("PRIVATE_PROMPT"))
+            capture(dark, "server-error")
+            val longText = "start\n" + "Request limit exceeded. Please try again later.\n".repeat(460) + "tail"
+            instrumentation.runOnMainSync { sample.value = rejected.copy(serverReturn = AiServerReturn(error = longText)) }
+            await("long return rendered") { !has(rejected.serverReturn!!.error) }
+            capture(dark, "long-return")
+            instrumentation.runOnMainSync { sample.value = rejected.copy(status = null, failure = AiFailure.Network, diagnostic = "dns_resolution_failed", serverReturn = null) }
+            await("local cause") { has(context.getString(R.string.request_dns_failed)) }
+            capture(dark, "no-response")
+            instrumentation.runOnMainSync { sample.value = rejected.copy(serverReturn = AiServerReturn(error = longText)) }
+            await("show long log again") { !has(context.getString(R.string.request_dns_failed)) }
+            click(context.getString(R.string.ai_log_copy))
+            await("whole response copied") {
+                nodes { context.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() == longText }
+            }
+
         }
     }
 

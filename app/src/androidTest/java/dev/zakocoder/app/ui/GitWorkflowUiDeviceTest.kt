@@ -87,6 +87,13 @@ class GitWorkflowUiDeviceTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent { Theme(dark) {
                 GitWorkflowContent(current.value, {}, GitWorkflowActions(
+                    queryPr = { _, branch ->
+                        events += "query:$branch"
+                        dev.zakocoder.app.git.PullRequestResult(listOf(dev.zakocoder.app.git.PullRequestRow(
+                            "#42  Improve mobile editor", "https://github.com/example/demo/pull/42", R.string.git_pr_open, 1765000000000,
+                            listOf(dev.zakocoder.app.git.PullCheck("android", R.string.git_pr_fail, "https://github.com/example/demo/pull/42/checks"),
+                                dev.zakocoder.app.git.PullCheck("repository", R.string.git_pr_pass, null)))))
+                    },
                     fetch = { events += "fetch:$it" }, pull = { r, m -> events += "pull:$r:$m" }, push = { r, u -> events += "push:$r:$u" },
                     openFile = { events += "open:$it" }, resolve = { events += "resolve:${it.single()}" }, stop = { events += "stop" }, credentials = { url -> events += "credentials:$url" }))
             } } }
@@ -96,6 +103,11 @@ class GitWorkflowUiDeviceTest {
             scrollTo(R.string.git_pr_title); click(R.string.git_pr_title)
             await(context.getString(R.string.git_pr_create)); capture(dark, "pull-requests")
             assertTrue(visible(context.getString(R.string.git_pr_current)))
+            assertTrue(events.isEmpty())
+            click(R.string.git_pr_query)
+            await("#42  Improve mobile editor"); await(context.getString(R.string.git_pr_fail))
+            assertEquals("query:feature/mobile-git", events.single()); events.clear()
+            capture(dark, "gh-checks")
             click(R.string.close); settle()
             assertTrue(events.isEmpty())
             instrumentation.runOnMainSync { current.value = baseline }

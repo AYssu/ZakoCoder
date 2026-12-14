@@ -39,7 +39,8 @@ internal data class GitWorkflowActions(
     val createBranch: (String) -> Unit = {}, val switchBranch: (String) -> Unit = {},
     val mergeBranch: (String, String, String) -> Unit = { _, _, _ -> }, val resolve: (Set<String>) -> Unit = {},
     val abortMerge: () -> Unit = {}, val stop: () -> Unit = {}, val openFile: (String) -> Unit = {},
-    val credentials: ((String) -> Unit)? = null
+    val credentials: ((String) -> Unit)? = null,
+    val queryPr: (suspend (String, String) -> dev.zakocoder.app.git.PullRequestResult)? = null
 )
 
 @Composable
@@ -195,15 +196,19 @@ internal fun GitWorkflowContent(state: GitState, close: () -> Unit, actions: Git
             val finish = LocalWorkbenchSheetAction.current
             Text(stringResource(R.string.git_pr_help, remoteBranch), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            fun open(url: String) = finish {
+                openFailed = try { browser.openUri(url); false }
+                catch (_: IllegalArgumentException) { true }
+                catch (_: android.content.ActivityNotFoundException) { true }
+            }
+            if (actions.queryPr != null && selectedRemote != null) key(state.projectId, remote, selectedRemote.url, remoteBranch) {
+                GitPullRequestStatus(ready, load = { actions.queryPr.invoke(selectedRemote.url, remoteBranch) }, open = ::open)
+            }
             listOf(R.string.git_pr_current to review.current, R.string.git_pr_list to review.list,
                 R.string.git_pr_create to review.create).forEach { (label, url) ->
-                WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
-                    finish {
-                        openFailed = try { browser.openUri(url); false }
-                        catch (_: IllegalArgumentException) { true }
-                        catch (_: android.content.ActivityNotFoundException) { true }
-                    }
-                }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(label)) }
+                WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { open(url) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(label))
+                }
             }
         }
         "branches" -> GitBranchesSheet(state, actions, dismiss = { dialog = "" }, merge = { target = it; dialog = "merge" })
