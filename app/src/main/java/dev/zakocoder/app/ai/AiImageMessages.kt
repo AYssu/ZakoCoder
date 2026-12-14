@@ -40,7 +40,7 @@ internal suspend fun wireImageMessages(source: JSONArray, resolve: (suspend (AiI
     val diagnostic = JSONArray()
     var omitted = 0
     for (i in 0 until source.length()) {
-        val message = JSONObject(source.getJSONObject(i).toString())
+        val message = source.getJSONObject(i).copyMessage()
         val images = message.optJSONArray("zako_images")?.let(::decodeAiImages).orEmpty()
         message.remove("zako_images")
         message.remove(AI_SKILL_SNAPSHOT) // Local resource identities never enter a provider protocol.

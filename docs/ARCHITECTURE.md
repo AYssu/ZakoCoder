@@ -24,6 +24,8 @@ MainActivity / Compose
 
 UI 展示生命周期感知状态并派发事件，不直接执行网络、安装或创建进程。Workbench 属于 Application，持有跨页面操作与会话；原生终端 View 弱引用附着已有会话，不拥有进程生命周期。磁盘、SAF、网络及阻塞进程操作放在 IO 调度器，取消必须传播。
 
+`WorkspaceTaskCenter` 在应用层串行调度，复用 `Workbench.openWorkspace` 和 `AiController` 的会话选择、发送、审批、停止入口。只有明确启动时的待执行项进入当批，先写入会话归属再发送。`WorkspaceTaskStore` 使用私有 AtomicFile；崩溃后在途项转为中断，不恢复调度授权。`TaskBoundaries` 与 `VerificationPlan` 负责单轮断点和验收策略，不拥有命令执行能力。
+
 ## 文件与存储
 
 项目注册由 AtomicFile 保存，私有工作副本位于 `files/workspaces/<uuid>`；真实目录绑定另存版本化映射，不移动源码。统一目录解析供编辑器、文件工具与执行环境使用，绑定项目以显式 PRoot argv 挂载到 `/workspace/<uuid>`；解除绑定只移除登记和私有记录。外部目录不可访问时保留登记并报错，不回退到副本。选择项和普通设置使用 SharedPreferences。SAF URI 只交由文档提供者读写，不推测 Linux 路径。导入导出是有界复制，不隐式同步原目录。

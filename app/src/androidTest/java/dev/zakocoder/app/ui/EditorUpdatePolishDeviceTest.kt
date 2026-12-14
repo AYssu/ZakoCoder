@@ -200,6 +200,7 @@ class EditorUpdatePolishDeviceTest {
                     assertFalse("reopening find never inherits replace mode", has(context.getString(R.string.editor_replacement)))
                     click(context.getString(R.string.editor_close_search))
                     await("Find mode disposed") { !has(context.getString(R.string.editor_close_search)) }
+                    scenario.onActivity { view.setSelectionRegion(0, 2, 0, 5) }
                     click(context.getString(R.string.editor_file_actions)); click(context.getString(R.string.editor_symbols))
                     val harness = UpgradeUiHarness()
                     harness.setField(R.string.editor_symbols_query, "read_answer")
@@ -210,6 +211,14 @@ class EditorUpdatePolishDeviceTest {
                         controller.state.value.path == longName && editor(scenario)?.cursor?.leftLine == 2
                     }
                     harness.capture("editor-symbols/${if (dark) "night" else "day"}-jump")
+                    click(context.getString(R.string.editor_symbol_back))
+                    await("Return restores original selection and file") {
+                        val restored = editor(scenario)
+                        controller.state.value.path == "main.py" && restored?.cursor?.leftColumn == 2 && restored.cursor.rightColumn == 5
+                    }
+                    assertEquals("omega omega\nbeta\n", controller.state.value.document!!.content.toString())
+                    assertFalse(has(context.getString(R.string.editor_symbol_back)))
+                    harness.capture("editor-symbols/${if (dark) "night" else "day"}-returned")
                 }
             }
         } finally {

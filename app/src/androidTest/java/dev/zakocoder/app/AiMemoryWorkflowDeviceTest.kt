@@ -43,6 +43,30 @@ class AiMemoryWorkflowDeviceTest {
             .put("target_id", memory.id).put("expected_version", memory.version)
             .put("scope", if (memory.workspaceId == null) "global" else "workspace").toString())
 
+    @Test(timeout = 90000) fun ignoreWhileRequestIsInFlightExcludesNextSnapshotAndToolRead() = runBlocking {
+        AiDeviceTest.Fixture(base).use { f ->
+            lateinit var ai: AiController
+            main { ai = controller(f); ai.select("sample") }; ready(ai)
+            main { ai.setPolicy(AiPolicy(AiPermission.Allow)) }; ready(ai)
+            ai.memory.add("工具", "FIRST_ONLY_NOTE", core = true).join()
+            val original = ai.memory.state.value.entries.single()
+            f.enqueue(calls = listOf(read("lookup", original)), responseDelayMillis = 1200)
+            f.enqueue("done")
+            main { assertTrue(ai.send("first")) }
+            assertTrue(f.server.takeRequest().body.readUtf8().contains("FIRST_ONLY_NOTE"))
+            val task = requireNotNull(ai.memory.state.value.activeTask)
+            ai.memory.ignoreForTask(task, original.id, true)
+            await("completed") { !ai.state.value.active }
+            assertEquals(AiPhase.Completed, ai.state.value.phase)
+            assertFalse(f.server.takeRequest().body.readUtf8().contains("FIRST_ONLY_NOTE"))
+            assertFalse(ai.state.value.events.single { it.callId == "lookup" }.output.contains("FIRST_ONLY_NOTE"))
+            assertTrue(ai.memory.state.value.ignored.isEmpty())
+            f.enqueue("next")
+            send(ai, "second")
+            assertTrue(f.server.takeRequest().body.readUtf8().contains("FIRST_ONLY_NOTE"))
+        }
+    }
+
     @Test(timeout = 150_000) fun scopedReadUpdateAndDeleteRequireCurrentTaskReadAndPersistUse() = runBlocking {
         AiDeviceTest.Fixture(base).use { f ->
             lateinit var ai: AiController

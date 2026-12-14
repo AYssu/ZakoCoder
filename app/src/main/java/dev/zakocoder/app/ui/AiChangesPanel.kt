@@ -58,7 +58,8 @@ internal class AiChangesRead {
                 snapshot = AiChangesSnapshot(AiChangesStatus.NoTask)
                 return
             }
-            val records = checkpoints().filter { it.conversation == state.conversationId }
+            val records = checkpoints().filter { record -> record.conversation == state.conversationId &&
+                (state.replyCheckpoints == null || state.replyCheckpoints[record.turn] == record.id) }
             currentCoroutineContext().ensureActive()
             val checkpoint = records.firstOrNull { it.turn == turn }
             val status = when {
@@ -88,7 +89,7 @@ private fun rememberChangesRead(state: AiState, turn: Int, retry: Int,
     // activity/checkpoint can invalidate it; workspace restoration and explicit retry still refresh.
     val taskActive = state.active && state.turn == turn
     val taskCheckpoint = state.checkpointId.takeIf { taskActive }
-    val read = remember(state.projectId, state.conversationId, turn, state.workspaceRevision,
+    val read = remember(state.projectId, state.conversationId, state.replyPath, turn, state.workspaceRevision,
         taskActive, state.restoring, state.permissionsLoading, taskCheckpoint, retry) { AiChangesRead() }
     LaunchedEffect(read) { read.load(state, turn, loadCheckpoints, loadChanges) }
     return read

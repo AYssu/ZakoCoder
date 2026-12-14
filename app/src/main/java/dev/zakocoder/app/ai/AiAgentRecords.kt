@@ -23,7 +23,10 @@ data class AiAgentRecord(
     val drafts: List<String> = emptyList(),
     val started: Long = 0,
     val finished: Long = 0,
-    val previous: String? = null
+    val previous: String? = null,
+    val applied: List<String> = emptyList(),
+    val discarded: List<String> = emptyList(),
+    val conflicted: Boolean = false,
 ) {
     override fun toString() = "AiAgentRecord(id=$id, turn=$turn, role=$role, status=$status)"
 }
@@ -74,6 +77,8 @@ internal object AiAgentRecords {
             row.rounds < 0 || row.tools < 0 || row.errors < 0 || row.started < 0 || row.finished < 0) return null
         return row.copy(task = display(row.task, 6000), model = display(row.model, 200), result = display(row.result, 10000),
             actions = row.actions.takeLast(MAX_ACTIONS).map { display(it, 400) },
+            applied = row.applied.take(AgentDraftWorkspace.MAX_FILES).filter(::draftPath).distinct(),
+            discarded = row.discarded.take(AgentDraftWorkspace.MAX_FILES).filter(::draftPath).distinct(),
             drafts = row.drafts.take(AgentDraftWorkspace.MAX_FILES).filter(::draftPath).distinct())
     }
 
@@ -84,6 +89,7 @@ internal object AiAgentRecords {
         JSONObject().put("id", row.id).put("parent", row.parent).put("turn", row.turn).put("role", row.role)
             .put("task", row.task).put("model", row.model).put("status", row.status).put("rounds", row.rounds)
             .put("tools", row.tools).put("errors", row.errors).put("result", row.result)
+            .put("applied", JSONArray(row.applied)).put("discarded", JSONArray(row.discarded)).put("conflicted", row.conflicted)
             .put("actions", JSONArray(row.actions)).put("drafts", JSONArray(row.drafts))
             .put("started", row.started).put("finished", row.finished)
             .apply { row.previous?.let { put("previous", it) } }
@@ -112,6 +118,9 @@ internal object AiAgentRecords {
                 rounds = row.optInt("rounds"), tools = row.optInt("tools"), errors = row.optInt("errors"),
                 result = row.opt("result") as? String ?: "",
                 actions = row.optJSONArray("actions").strings(MAX_ACTIONS, latest = true),
+                applied = row.optJSONArray("applied").strings(AgentDraftWorkspace.MAX_FILES),
+                discarded = row.optJSONArray("discarded").strings(AgentDraftWorkspace.MAX_FILES),
+                conflicted = row.opt("conflicted") == true,
                 drafts = row.optJSONArray("drafts").strings(AgentDraftWorkspace.MAX_FILES),
                 started = row.optLong("started"), finished = row.optLong("finished"),
                 previous = if (row.isNull("previous")) null else row.opt("previous") as? String ?: return@mapNotNull null

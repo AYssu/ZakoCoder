@@ -165,7 +165,7 @@ internal fun AgentMemoryPage(
         }
     }
     state.entries.firstOrNull { it.id == detailId }?.let { entry ->
-        MemoryDetail(entry, state.entries, state.uses, workspaceId, workspaceName, editable, state.error,
+        MemoryDetail(entry, state.entries, state.uses, workspaceId, workspaceName, editable, state.error, controller,
             close = { detailId = null }, edit = { detailId = null; editorId = entry.id; controller.clearError() },
             remove = { deleting = entry }, accept = { scope.launch {
                 controller.acceptProposal(entry.id).join()
@@ -220,7 +220,7 @@ private fun MemoryCard(entry: AgentMemory, workspaceId: String?, workspaceName: 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(memorySource(entry), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (!entry.enabled && !entry.pending) stringResource(R.string.agent_memory_disabled)
+                Text(if (entry.outdated) stringResource(R.string.memory_outdated) else if (!entry.enabled && !entry.pending) stringResource(R.string.agent_memory_disabled)
                     else memoryDate(entry.updatedAt, "MM-dd"), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -230,7 +230,7 @@ private fun MemoryCard(entry: AgentMemory, workspaceId: String?, workspaceName: 
 
 @Composable
 private fun MemoryDetail(entry: AgentMemory, entries: List<AgentMemory>, uses: List<MemoryUseRecord>, workspaceId: String?,
-    workspaceName: String, editable: Boolean, error: MemoryFailure?, close: () -> Unit, edit: () -> Unit,
+    workspaceName: String, editable: Boolean, error: MemoryFailure?, controller: MemoryController, close: () -> Unit, edit: () -> Unit,
     remove: () -> Unit, accept: () -> Unit) {
     val originals = entries.filter { !it.pending && (it.id == entry.targetId || it.id in entry.relatedIds) }
     val records = uses.filter { it.memoryId == entry.id }.sortedByDescending { it.usedAt }
@@ -263,6 +263,32 @@ private fun MemoryDetail(entry: AgentMemory, entries: List<AgentMemory>, uses: L
                 if (entry.core) Text(stringResource(R.string.agent_memory_core_badge), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary)
                 SelectionContainer { Text(entry.content, style = MaterialTheme.typography.bodyMedium) }
+                val current by controller.state.collectAsStateWithLifecycle()
+                val task = current.activeTask
+                val ignored = entry.id in current.ignored
+                val alternatives = remember(entry, entries) {
+                    entries.filter { it.id != entry.id && !it.pending && it.enabled && it.workspaceId == entry.workspaceId &&
+                        it.category == entry.category && it.title.equals(entry.title, ignoreCase = true) && it.content != entry.content }
+                }
+                if (alternatives.isNotEmpty()) {
+                    Text(stringResource(R.string.memory_review_same_title), style = MaterialTheme.typography.labelLarge)
+                    alternatives.take(3).forEach { other -> MemoryTextBlock(
+                        stringResource(R.string.agent_memory_source_updated, memorySource(other), memoryDate(other.updatedAt)), other.content) }
+                }
+                if (entry.outdated) Text(stringResource(R.string.memory_outdated_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (task != null && entry.enabled && MemoryPolicy.isInScope(entry, current.activeWorkspace)) {
+                        WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback { controller.ignoreForTask(task, entry.id, !ignored) }, enabled = editable) {
+                            Text(stringResource(if (ignored) R.string.memory_undo_ignore else R.string.memory_ignore_once))
+                        }
+                    }
+                    if (entry.outdated || entry.enabled) WorkbenchTextButton(enabled = editable, onClick = rememberWorkbenchClickFeedback {
+                        controller.setEnabled(entry.id, entry.outdated, outdated = !entry.outdated)
+                    }) { Text(stringResource(if (entry.outdated) R.string.memory_reactivate else R.string.memory_mark_outdated)) }
+                }
+                if (ignored && entry.enabled) Text(stringResource(R.string.memory_ignore_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (entry.evidence.isNotBlank()) MemoryTextBlock(stringResource(R.string.agent_memory_evidence), entry.evidence)
             if (entry.rationale.isNotBlank()) MemoryTextBlock(stringResource(R.string.agent_memory_rationale), entry.rationale)

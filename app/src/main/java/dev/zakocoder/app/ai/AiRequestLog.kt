@@ -24,7 +24,9 @@ data class AiRequestLog(
     val compaction: Boolean = false, val request: String = "", val response: String = "", val truncated: Boolean = false, val points: List<AiStreamPoint> = emptyList(),
     val estimatedContextTokens: Long = 0, val contextWindowTokens: Int = AiModelContextWindows.DEFAULT_TOKENS, val contextOutputReserveTokens: Int = 8192,
     val retryGroup: String = "", val attempt: Int = 1, val maxAttempts: Int = 1, val retryDelayMs: Long = 0, val retryReason: String = "",
-    val apiProtocol: String = "ChatCompletions", val agent: String = ""
+    val apiProtocol: String = "ChatCompletions", val agent: String = "",
+    // Deliberately excluded from encode(), history, exports and diagnostic events.
+    val serverReturn: AiServerReturn? = null
 ) {
     fun encode(): JSONObject = JSONObject().put("id", id).put("turn", turn).put("round", round).put("started", started)
         .put("elapsed", elapsed).put("firstEvent", firstEvent).put("firstText", firstText).put("status", status)

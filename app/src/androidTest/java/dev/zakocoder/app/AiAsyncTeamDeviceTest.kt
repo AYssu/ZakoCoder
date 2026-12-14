@@ -83,6 +83,9 @@ class AiAsyncTeamDeviceTest {
             val stored = f.history.load("team").state!!.agentRecords.single()
             assertEquals("completed", stored.status); assertEquals(2, stored.tools)
             assertEquals(workerId.get(), stored.id)
+            assertEquals(conflict, stored.conflicted)
+            assertEquals(if (conflict) emptyList() else listOf("page.txt"), stored.applied)
+            assertEquals(if (conflict) listOf("page.txt") else emptyList(), stored.drafts)
         }
     }
 

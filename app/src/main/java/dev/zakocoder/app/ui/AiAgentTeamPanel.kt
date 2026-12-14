@@ -163,7 +163,23 @@ private fun AgentRecords(records: List<AiAgentRecord>, state: AiState, controlle
                     "failed", "interrupted", "completed_with_tool_errors" -> MaterialTheme.colorScheme.error
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
-                Text(stringResource(agentStatusLabel(record.status)), style = MaterialTheme.typography.labelMedium, color = color)
+                Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 116.dp)) {
+                    Text(stringResource(agentStatusLabel(record.status)), style = MaterialTheme.typography.labelMedium, color = color)
+                    if (record.role == "worker" && record.status != "running") {
+                        val live = state.active && record.turn == state.turn && controller.currentAgent(record.id)
+                        val badge = when {
+                            record.conflicted -> R.string.agent_apply_conflict
+                            record.drafts.isNotEmpty() && !live -> R.string.agent_apply_expired
+                            record.drafts.isNotEmpty() -> R.string.agent_apply_pending
+                            record.discarded.isNotEmpty() -> R.string.agent_apply_discarded
+                            else -> null
+                        }
+                        if (record.applied.isNotEmpty()) Text(stringResource(R.string.agent_applied_count, record.applied.size),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (badge != null || record.applied.isEmpty()) Text(stringResource(badge ?: R.string.agent_apply_unknown),
+                            style = MaterialTheme.typography.labelSmall, color = if (record.conflicted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }) {
                 AgentDetails(record, state.active && state.turn == record.turn && !state.restoring && controller.currentAgent(record.id), controller)
             }
@@ -185,6 +201,8 @@ private fun AgentDetails(record: AiAgentRecord, canControl: Boolean, controller:
     }
     if (record.previous != null) Text(stringResource(R.string.team_followup),
         style = MaterialTheme.typography.labelMedium, color = muted)
+    if (record.applied.isNotEmpty()) Text(stringResource(R.string.agent_applied_files, record.applied.joinToString("、")), style = MaterialTheme.typography.bodySmall)
+    if (record.discarded.isNotEmpty()) Text(stringResource(R.string.agent_discarded_files, record.discarded.joinToString("、")), style = MaterialTheme.typography.bodySmall)
     if (canControl && !running && record.drafts.isNotEmpty()) {
         Text(stringResource(R.string.team_pending_drafts), color = muted, style = MaterialTheme.typography.bodySmall)
     } else if (!canControl && record.drafts.isNotEmpty()) {

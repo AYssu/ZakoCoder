@@ -560,40 +560,50 @@ class AiReadingBehaviorDeviceTest {
                         // and the nested reasoning scroll area; no replacement follow logic.
                         AiPage(wb, state, onModels = {}, onProjects = {}, onTerminal = {})
                     } } }
-                    withContext(Dispatchers.Main) { assertTrue(wb.ai.send("持续输出分析，检查滚动阅读。")) }
-                    await("streaming reasoning has a scrollable viewport") {
-                        runCatching { reasoningRange().let { it.second > 200 && it.first >= it.second - 2 } }.getOrDefault(false)
-                    }
-                    val receivedBeforeDrag = wb.ai.state.value.timeline.sumOf { it.reasoning.length }
-                    dragDown(nodes { all -> reasoningNode(all).boundsInWindow })
-                    await("native inner gesture pauses live follow") { has(context.getString(R.string.ai_reading_reasoning_latest)) }
-                    var stableSince = SystemClock.uptimeMillis()
-                    var previousOffset = reasoningRange().first
-                    await("gesture fling settles while response continues") {
-                        val offset = reasoningRange().first
-                        if (offset != previousOffset) { previousOffset = offset; stableSince = SystemClock.uptimeMillis() }
-                        SystemClock.uptimeMillis() - stableSince >= 300
-                    }
-                    val frozen = nodes { all -> text(reasoningNode(all)) }
-                    val innerOffset = reasoningRange().first
-                    val outerOffset = outerRange().first
-                    delay(700)
-                    assertTrue("Actual reasoning chunks arrive throughout the gesture and pause", wb.ai.state.value.timeline.sumOf { it.reasoning.length } > receivedBeforeDrag)
-                    assertTrue("The model response remains active during the reading assertion", wb.ai.state.value.active)
-                    assertEquals("Continuous reasoning cannot replace the text under the user's finger", frozen, nodes { all -> text(reasoningNode(all)) })
-                    assertEquals("Continuous reasoning cannot pull the inner viewport to the bottom", innerOffset, reasoningRange().first, 3f)
-                    assertEquals("Inner reading also pauses the real outer conversation", outerOffset, outerRange().first, .02f)
-                    reasoningCapture(dark, "paused")
-                    click(R.string.ai_reading_reasoning_latest)
-                    await("explicit latest restores live reasoning content") {
-                        !has(context.getString(R.string.ai_reading_reasoning_latest)) &&
-                            reasoningRange().let { it.first >= it.second - 2 } && nodes { all -> text(reasoningNode(all)) != frozen }
-                    }
-                    val resumedLength = wb.ai.state.value.timeline.sumOf { it.reasoning.length }
-                    delay(400)
-                    assertTrue("More packets arrive after resuming", wb.ai.state.value.timeline.sumOf { it.reasoning.length } > resumedLength)
-                    assertFalse("Automatic following does not become a new reading pause", has(context.getString(R.string.ai_reading_reasoning_latest)))
-                    reasoningCapture(dark, "resumed")
+                    var sample: ReadingFrameSample? = null
+                    scenario.onActivity { sample = ReadingFrameSample.start(it.window) }
+                    try {
+                        withContext(Dispatchers.Main) { assertTrue(wb.ai.send("持续输出分析，检查滚动阅读。")) }
+                        await("streaming reasoning has a scrollable viewport") {
+                            runCatching { reasoningRange().let { it.second > 200 && it.first >= it.second - 2 } }.getOrDefault(false)
+                        }
+                        sample?.mark("scrollable_reasoning")
+                        val receivedBeforeDrag = wb.ai.state.value.timeline.sumOf { it.reasoning.length }
+                        dragDown(nodes { all -> reasoningNode(all).boundsInWindow })
+                        await("native inner gesture pauses live follow") { has(context.getString(R.string.ai_reading_reasoning_latest)) }
+                        var stableSince = SystemClock.uptimeMillis()
+                        var previousOffset = reasoningRange().first
+                        await("gesture fling settles while response continues") {
+                            val offset = reasoningRange().first
+                            if (offset != previousOffset) { previousOffset = offset; stableSince = SystemClock.uptimeMillis() }
+                            SystemClock.uptimeMillis() - stableSince >= 300
+                        }
+                        sample?.mark("manual_scroll_settled")
+                        val frozen = nodes { all -> text(reasoningNode(all)) }
+                        val innerOffset = reasoningRange().first
+                        val outerOffset = outerRange().first
+                        delay(700)
+                        assertTrue("Actual reasoning chunks arrive throughout the gesture and pause", wb.ai.state.value.timeline.sumOf { it.reasoning.length } > receivedBeforeDrag)
+                        assertTrue("The model response remains active during the reading assertion", wb.ai.state.value.active)
+                        assertEquals("Continuous reasoning cannot replace the text under the user's finger", frozen, nodes { all -> text(reasoningNode(all)) })
+                        assertEquals("Continuous reasoning cannot pull the inner viewport to the bottom", innerOffset, reasoningRange().first, 3f)
+                        assertEquals("Inner reading also pauses the real outer conversation", outerOffset, outerRange().first, .02f)
+                        val innerDrift = kotlin.math.abs(innerOffset - reasoningRange().first)
+                        val outerDrift = kotlin.math.abs(outerOffset - outerRange().first)
+                        reasoningCapture(dark, "paused")
+                        click(R.string.ai_reading_reasoning_latest)
+                        await("explicit latest restores live reasoning content") {
+                            !has(context.getString(R.string.ai_reading_reasoning_latest)) &&
+                                reasoningRange().let { it.first >= it.second - 2 } && nodes { all -> text(reasoningNode(all)) != frozen }
+                        }
+                        sample?.mark("returned_to_latest")
+                        val resumedLength = wb.ai.state.value.timeline.sumOf { it.reasoning.length }
+                        delay(400)
+                        assertTrue("More packets arrive after resuming", wb.ai.state.value.timeline.sumOf { it.reasoning.length } > resumedLength)
+                        assertFalse("Automatic following does not become a new reading pause", has(context.getString(R.string.ai_reading_reasoning_latest)))
+                        sample?.report(dark, innerDrift, outerDrift)
+                        reasoningCapture(dark, "resumed")
+                    } finally { if (sample != null) scenario.onActivity { sample?.close() } }
                 }
                 withContext(Dispatchers.Main) { wb.ai.stop() }
                 await("synthetic stream cancelled after proof") { !wb.ai.state.value.active }

@@ -28,6 +28,30 @@ class MemoryRepositoryDeviceTest {
 
     @After fun cleanUp() { scope.cancel(); directory.deleteRecursively() }
 
+    @Test fun ignoredMemoryIsScopedToTaskAndOutdatedMemorySurvivesRestart() = runBlocking {
+        val controller = MemoryController(repository, scope)
+        controller.load().join()
+        controller.add("构建方式", "使用 pnpm", workspaceId = "app", core = true).join()
+        val entry = repository.load().single()
+        controller.beginTask("first", "app")
+        controller.ignoreForTask("first", entry.id, true)
+        assertTrue(controller.contextFor("构建方式", "app").asContext().isEmpty())
+        assertTrue(controller.searchFor("构建方式", workspaceId = "app").isEmpty())
+        assertTrue(controller.readFor(listOf(entry.id), "app").isEmpty())
+        controller.beginTask("second", "app")
+        controller.ignoreForTask("first", entry.id, true)
+        assertEquals(entry.id, controller.contextFor("构建方式", "app").core.single().id)
+        controller.setEnabled(entry.id, false, outdated = true).join()
+        val restored = MemoryController(MemoryRepository(directory), scope)
+        restored.load().join()
+        assertTrue(restored.state.value.entries.single().outdated)
+        assertTrue(restored.contextFor("构建方式", "app").asContext().isEmpty())
+        assertTrue(restored.readForConsolidation("app").isEmpty())
+        restored.setEnabled(entry.id, true).join()
+        assertFalse(restored.contextFor("构建方式", "app").core.single().outdated)
+        assertTrue(restored.contextFor("构建方式", "another").core.isEmpty())
+    }
+
     @Test fun confirmedMemoryPersistsAndCanBeEditedDisabledAndDeleted() = runBlocking {
         val controller = MemoryController(repository, scope)
         controller.load().join()

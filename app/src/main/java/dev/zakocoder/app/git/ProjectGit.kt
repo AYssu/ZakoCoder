@@ -179,6 +179,15 @@ class ProjectGit(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { invalidateStatus(GitFailure.StatusUnavailable) }
     }
+    internal suspend fun pullRequests(projectId: String, remote: String, branch: String): PullRequestResult {
+        val current = state.value
+        if (current.projectId != projectId || !available() || current.busy || !current.statusKnown || current.detached ||
+            current.remotes.none { it.url == remote && current.destinationBranch(it.name) == branch }) {
+            return PullRequestResult(notice = R.string.git_pr_unavailable)
+        }
+        return queryPullRequests(remote, branch) { command -> execute(projectId, command) }
+    }
+
     fun refresh() = operation { status(it) }
     fun initialize() = operation("init") { id -> command(id, "$GIT_PREFIX init"); status(id) }
     private fun selected(paths: Set<String>): String {

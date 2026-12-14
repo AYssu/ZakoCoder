@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -157,8 +158,25 @@ class ToolBundleLayoutDeviceTest {
                     val heading = bounds(requireNotNull(find(context.getString(R.string.tool_bundles))))
                     val refresh = bounds(control(context.getString(R.string.refresh)))
                     val manage = bounds(control(context.getString(R.string.manage_tools)))
-                    val headingLineHeight = WorkbenchTypography.titleSmall.lineHeight.value * 1.3f * density
-                    assertTrue("Title remains a single text line", heading.height() <= headingLineHeight + 2)
+                    // The accessibility rectangle includes font fallback metrics on some devices.
+                    // Inspect the actual Compose line count and overflow instead of guessing from sp.
+                    val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                    instrumentation.runOnMainSync {
+                        fun collect(node: androidx.compose.ui.semantics.SemanticsNode) {
+                            if (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)
+                                    ?.any { it.text == context.getString(R.string.tool_bundles) } == true) {
+                                node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult)
+                                    ?.action?.invoke(layouts)
+                            }
+                            node.children.forEach(::collect)
+                        }
+                        fun visit(view: android.view.View) {
+                            if (view is androidx.compose.ui.platform.ViewRootForTest) collect(view.semanticsOwner.unmergedRootSemanticsNode)
+                            if (view is android.view.ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
+                        }
+                        android.view.inspector.WindowInspector.getGlobalWindowViews().forEach(::visit)
+                    }
+                    assertTrue("Title remains a complete single line", layouts.isNotEmpty() && layouts.all { it.lineCount == 1 && !it.hasVisualOverflow })
                     assertFalse("Title and refresh do not overlap", Rect.intersects(heading, refresh))
                     assertFalse("Title and manage do not overlap", Rect.intersects(heading, manage))
                     assertFalse("Refresh and manage do not overlap", Rect.intersects(refresh, manage))

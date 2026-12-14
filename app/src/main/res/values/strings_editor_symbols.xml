@@ -21,4 +21,5 @@
     <string name="editor_symbols_caller">%1$s → %2$s</string>
     <string name="editor_symbols_line">第 %1$d 行</string>
     <string name="editor_symbols_open">打开 %1$s 第 %2$d 行</string>
+    <string name="editor_symbol_back">返回上次编辑位置</string>
 </resources>

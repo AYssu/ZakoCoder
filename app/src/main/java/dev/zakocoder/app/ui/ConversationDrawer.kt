@@ -77,10 +77,10 @@ internal fun ConversationDrawer(workbench: Workbench, state: WorkbenchState, vis
     if (searching) ConversationSearchSheet(state.projects,
         semanticSearch = { query -> workbench.ai.recallConversations(state.projects.map { it.id }, query) },
         search = { query -> workbench.ai.searchConversations(state.projects.map { it.id }, query) },
-        onHit = { project, conversation, entry ->
+        onHit = { hit ->
             onSearchDismiss()
-            workbench.ai.focusConversationEntry(project, conversation, entry)
-            onOpen(project, conversation)
+            workbench.ai.focusConversationEntry(hit.projectId, hit.conversationId, hit.entryId, hit.sourceRange)
+            onOpen(hit.projectId, hit.conversationId)
         }, onDismiss = onSearchDismiss)
     deleting?.let { (project, conversation) ->
         WorkbenchAlertDialog(onDismissRequest = { if (!deleteBusy) deleting = null },

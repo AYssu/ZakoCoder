@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +37,8 @@ internal fun ToolBundleList(workbench: Workbench, state: WorkbenchState, selecte
     val pending = ToolBundles.catalog.count { ToolBundles.status(it, checks) in setOf(BundleStatus.Missing, BundleStatus.Broken) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.tool_bundles), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.tool_bundles), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             WorkbenchTextButton(onClick = workbench::doctor,
                 enabled = !state.busy && !state.checkingTools && !state.checkingPlans,
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
@@ -81,10 +84,15 @@ internal fun ToolBundleList(workbench: Workbench, state: WorkbenchState, selecte
                     Row(Modifier.fillMaxWidth().clickable { detail = bundle }.semantics { contentDescription = detailLabel }
                         .padding(start = if (managing) 4.dp else 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (managing) WorkbenchCheckbox(checked = bundle.id in selected,
-                            onCheckedChange = { checked -> onSelected(if (checked) (selected + bundle.id).distinct() else selected - bundle.id) },
-                            enabled = selectable, modifier = Modifier.semantics { contentDescription = selectLabel })
-                        else Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        if (managing) {
+                            val checked = bundle.id in selected
+                            Box(Modifier.size(48.dp).toggleable(checked, enabled = selectable,
+                                role = androidx.compose.ui.semantics.Role.Checkbox) { next ->
+                                onSelected(if (next) (selected + bundle.id).distinct() else selected - bundle.id)
+                            }.semantics { contentDescription = selectLabel }) {
+                                WorkbenchCheckbox(checked, null, Modifier.clearAndSetSemantics {}, enabled = selectable)
+                            }
+                        } else Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                             Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                                 Text(bundleMonogram(bundle), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             }

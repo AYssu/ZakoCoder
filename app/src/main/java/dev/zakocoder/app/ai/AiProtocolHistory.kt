@@ -3,6 +3,18 @@ package dev.zakocoder.app.ai
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Flat history entries often have megabytes of immutable text. Copy keys without serializing
+ * that text again. Keep deep copies for nested tool calls, image parts and opaque replay state. */
+internal fun JSONObject.copyMessage(): JSONObject {
+    val copy = JSONObject()
+    for (key in keys()) {
+        val value = get(key)
+        if (value is JSONArray || value is JSONObject) return JSONObject(toString())
+        copy.put(key, value)
+    }
+    return copy
+}
+
 /** Work on copies: changing protocols or preparing diagnostics must never mutate saved history. */
 internal object AiProtocolHistory {
     const val OWNER_KEY = "zako_replay_owner"
@@ -18,7 +30,7 @@ internal object AiProtocolHistory {
         val target = owner(config)
         val portable = JSONArray().apply {
             repeat(source.length()) { index ->
-                val message = JSONObject(source.getJSONObject(index).toString())
+                val message = source.getJSONObject(index).copyMessage()
                 val previous = message.remove(OWNER_KEY)
                 if (previous != null && previous != target) {
                     message.remove(RESPONSES_OUTPUT_KEY)
@@ -35,7 +47,7 @@ internal object AiProtocolHistory {
 
     fun messages(source: JSONArray, protocol: AiApiProtocol): JSONArray = JSONArray().apply {
         repeat(source.length()) { index ->
-            val message = JSONObject(source.getJSONObject(index).toString())
+            val message = source.getJSONObject(index).copyMessage()
             message.remove(OWNER_KEY)
             message.remove("zako_memory_snapshot") // Local task ownership must never become a provider field.
             if (protocol != AiApiProtocol.Responses && message.remove(RESPONSES_OUTPUT_KEY) != null)

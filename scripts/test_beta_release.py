@@ -28,6 +28,16 @@ class BetaReleaseTest(unittest.TestCase):
             self.assertEqual("", beta.release_changes("0.1.3111502-beta.1", changelog))
             self.assertIn("First release", beta.release_changes("0.1.0", changelog))
 
+    def test_zero_patch_notes_survive_timestamp_normalization(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            changes = Path(temporary, "CHANGELOG.md")
+            changes.write_text("## 0.3.0\nQueue\n## 0.3.121417\nExact match\n")
+            for version in ("0.3.121317", "0.3.10101"):
+                self.assertIn("Queue", beta.release_changes(version, changes))
+            self.assertIn("Exact match", beta.release_changes("0.3.121417", changes))
+            self.assertEqual("", beta.release_changes("0.3.999999", changes))
+            self.assertEqual("", beta.release_changes("0.3.121317-rc.1", changes))
+
     def test_accepts_stable_beta_or_rc_semver_and_full_trusted_ref_shape(self):
         self.assertEqual(1005, beta.validate_inputs("0.1.0", 1005))
         self.assertEqual(1006, beta.validate_inputs("1.2.3", 1006))

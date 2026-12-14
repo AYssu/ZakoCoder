@@ -49,6 +49,7 @@ internal data class AgentMemory(
     val conflict: Boolean = false,
     val evidence: String = "",
     val rationale: String = "",
+    val outdated: Boolean = false,
 )
 
 internal data class MemoryContextSnapshot(
@@ -113,6 +114,7 @@ internal object MemoryPolicy {
         require(entry.source.isNotBlank() && entry.source.length <= MAX_SOURCE)
         require(entry.createdAt >= 0 && entry.updatedAt >= entry.createdAt)
         require(!entry.pending || !entry.enabled)
+        require(!entry.outdated || (!entry.enabled && !entry.pending))
         require(entry.workspaceId == null || (entry.workspaceId.isNotBlank() && entry.workspaceId.length <= 160 && '\u0000' !in entry.workspaceId))
         require(entry.evidence.length <= 1000 && entry.rationale.length <= 240)
         require(listOf(entry.evidence, entry.rationale).none { '\u0000' in it })

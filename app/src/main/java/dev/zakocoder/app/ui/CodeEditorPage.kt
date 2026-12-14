@@ -96,6 +96,10 @@ internal fun CodeEditorPage(controller: EditorController, onInstallLsp: ((dev.za
         onNavigateBack = onNavigateBack)
 }
 
+private data class EditorPoint(val path: String, val line: Int, val column: Int = 0,
+    val endLine: Int = line, val endColumn: Int = column, val x: Int = 0, val y: Int = 0)
+private data class EditorJump(val target: EditorPoint, val origin: EditorPoint?)
+
 @Composable
 private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.zakocoder.app.editor.lsp.LspServer) -> Unit)?,
     lspEnabled: Boolean, onLspEnabledChanged: (Boolean) -> Unit, onReference: ((dev.zakocoder.app.ai.AiReference) -> Unit)?,
@@ -117,15 +121,47 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
     var closeTab by remember { mutableStateOf(false) }
     val navigateBack by rememberUpdatedState(onNavigateBack)
     var symbolsOpen by remember(state.projectId) { mutableStateOf(false) }
-    var jump by remember(state.projectId) { mutableStateOf<Pair<String, Int>?>(null) }
-    LaunchedEffect(jump, state.path, document, editor, state.loading) {
-        val target = jump ?: return@LaunchedEffect
-        if (state.loading) return@LaunchedEffect
-        if (state.path != target.first || document == null) { jump = null; return@LaunchedEffect }
+    val trail = remember(state.projectId) { mutableStateListOf<EditorPoint>() }
+    var jump by remember(state.projectId) { mutableStateOf<EditorJump?>(null) }
+    fun navigate(point: EditorPoint, returning: Boolean) {
+        val current = controller.state.value
+        val owner = current.projectId ?: return
+        if (owner != state.projectId || current.loading || current.saving || jump != null) return
+        val view = editor ?: return
+        if (view.text !== current.document?.content) return
+        val cursor = view.cursor
+        val origin = EditorPoint(current.path, cursor.leftLine, cursor.leftColumn, cursor.rightLine, cursor.rightColumn,
+            view.offsetX, view.offsetY)
+        if (current.path != point.path) controller.open(owner, point.path)
+        if (controller.state.value.path == point.path) jump = EditorJump(point, if (returning) null else origin)
+    }
+    LaunchedEffect(jump, state.path, document, editor, state.loading, state.diskChecking) {
+        val pending = jump ?: return@LaunchedEffect
+        val target = pending.target
+        if (state.loading || state.diskChecking) return@LaunchedEffect
+        if (state.path != target.path || document == null) { jump = null; return@LaunchedEffect }
         val view = editor ?: return@LaunchedEffect
         if (view.text !== document.content) return@LaunchedEffect
-        view.setSelection((target.second - 1).coerceIn(0, view.lineCount - 1), 0)
-        view.ensureSelectionVisible()
+        val start = target.line.coerceIn(0, view.lineCount - 1)
+        val end = target.endLine.coerceIn(start, view.lineCount - 1)
+        val column = target.column.coerceIn(0, view.text.getColumnCount(start))
+        val right = target.endColumn.coerceIn(if (start == end) column else 0, view.text.getColumnCount(end))
+        if (start == end && column == right) view.setSelection(start, column)
+        else view.setSelectionRegion(start, column, end, right)
+        if (pending.origin == null) {
+            if (trail.lastOrNull() == target) trail.removeAt(trail.lastIndex)
+            view.scroller.startScroll(target.x.coerceIn(0, view.scrollMaxX), target.y.coerceIn(0, view.scrollMaxY), 0, 0, 0)
+            view.scroller.abortAnimation()
+            view.invalidate()
+        } else {
+            val origin = pending.origin
+            if ((origin.path != target.path || origin.line != start || origin.column != column || origin.endLine != end || origin.endColumn != right)
+                && trail.lastOrNull() != origin) {
+                trail.add(origin)
+                if (trail.size > 32) trail.removeAt(0)
+            }
+            view.ensureSelectionVisible()
+        }
         jump = null
     }
     var picking by remember { mutableStateOf(false) }
@@ -204,11 +240,17 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
         Surface(color = PanelBackground) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 WorkbenchIconButton(onClick = requestBack, enabled = !state.loading && !state.saving) { WorkbenchIcon(Glyph.Back, description = stringResource(R.string.editor_back)) }
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).semantics { contentDescription = state.path }) {
                     Text(state.path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(state.path, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
+                    if ('/' in state.path) Text(state.path.substringBeforeLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (trail.isNotEmpty() && !showingPreview) WorkbenchIconButton(onClick = rememberWorkbenchClickFeedback {
+                    searching = false; replaceOpen = false; editor?.searcher?.stopSearch()
+                    trail.lastOrNull()?.let { navigate(it, returning = true) }
+                }, enabled = !state.loading && !state.saving && jump == null) {
+                    WorkbenchIcon(Glyph.History, description = stringResource(R.string.editor_symbol_back))
                 }
                 Box {
                     WorkbenchIconButton(onClick = { fileActions = true }, enabled = document != null && !state.loading && !state.saving) {
@@ -459,8 +501,7 @@ private fun CodeEditorContent(controller: EditorController, onInstallLsp: ((dev.
             val current = controller.state.value
             if (current.projectId == owner && !current.loading && !current.saving) {
                 searching = false; replaceOpen = false; editor?.searcher?.stopSearch()
-                if (current.path != path) controller.open(owner, path)
-                if (controller.state.value.path == path) jump = path to line
+                navigate(EditorPoint(path, line - 1), returning = false)
             }
         }, onClose = { symbolsOpen = false })
     }

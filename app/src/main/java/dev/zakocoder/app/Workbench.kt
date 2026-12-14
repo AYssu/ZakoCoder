@@ -235,6 +235,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         shareScreenTestImages = { id -> screenTests.state.value.let { it.projectId == id && it.shareScreenshots } }, proxy = { settingsRepository.proxyForRuntime() },
         canStartTask = { !mutable.value.loading && !mutable.value.busy && !git.state.value.busy && !projectTasksActive() },
         memoryWorkspace = { id -> mutable.value.projects.firstOrNull { it.id == id && !it.general }?.id })
+    internal val taskCenter by lazy { WorkspaceTaskCenter(this, context.noBackupFilesDir, scope) }
     val floating = dev.zakocoder.app.floating.FloatingConversation(context, { releaseService() }) { controller ->
         dev.zakocoder.app.ui.FloatingConversationPanel(this, controller)
     }
@@ -861,6 +862,8 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
                     }
                 }
             }
+            taskCenter.forget(id)
+            runtime.projectEnvironment.forget(id)
             ai.deleteProjectHistory(id)
             withContext(Dispatchers.IO) { projectTasks.deleteProject(id) }
             if (ai.state.value.projectId == id) ai.select(null)
@@ -1211,7 +1214,7 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
         terminal.create(project.id, project.name, prepared)
     }
     fun closeTerminal(id: String) { scope.launch { terminal.close(id); releaseService() } }
-    fun stopAll() { floating.close(); browser.stop(); screenTests.stop(); deviceAccess.stop(); virtualScreen.stop(); git.stop(); projectTasks.stop(); ai.stop(); mcp.closeAll(); scope.launch { toolCheckPending = false; operation?.cancelAndJoin(); toolCheckPending = false; toolCheckJob?.cancelAndJoin(); terminal.closeAll(); releaseService() } }
+    fun stopAll() { taskCenter.stopBatch(); floating.close(); browser.stop(); screenTests.stop(); deviceAccess.stop(); virtualScreen.stop(); git.stop(); projectTasks.stop(); ai.stop(); mcp.closeAll(); scope.launch { toolCheckPending = false; operation?.cancelAndJoin(); toolCheckPending = false; toolCheckJob?.cancelAndJoin(); terminal.closeAll(); releaseService() } }
     fun referenceAi(projectId: String, reference: dev.zakocoder.app.ai.AiReference): Boolean {
         val accepted = ai.referenceProject(projectId, reference)
         if (!accepted) mutable.update { it.copy(message = ai.state.value.error.ifBlank { context.getString(R.string.ai_reference_error) }, messageIsError = true) }

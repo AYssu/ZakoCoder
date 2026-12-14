@@ -1,0 +1,32 @@
+name: Upload UI group failure
+description: Save the isolated test group's failure before the next emulator group runs.
+inputs:
+  group:
+    description: Static group name matching the instrumentation report
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+      run: |
+        set -euo pipefail
+        [[ "$GROUP" =~ ^[a-z-]+$ ]]
+        mkdir -p "out/failed/$GROUP"
+        for log in out/ui-review/"$GROUP"*.txt; do
+          if [[ -f "$log" ]]; then cp "$log" "out/failed/$GROUP/"; fi
+        done
+        if [[ "$GROUP" == recent-changes ]]; then
+          for log in out/ui-review/usage-*.txt; do
+            if [[ -f "$log" ]]; then cp "$log" "out/failed/$GROUP/"; fi
+          done
+        fi
+        timeout 10 adb -s emulator-5554 exec-out screencap -p > "out/failed/$GROUP/screen.png" || true
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: ui-failure-${{ inputs.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: out/failed/${{ inputs.group }}/
+        retention-days: 14
+        if-no-files-found: error

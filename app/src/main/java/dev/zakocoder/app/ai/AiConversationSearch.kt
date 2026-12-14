@@ -15,6 +15,8 @@ data class AiConversationSearchHit(
     val snippet: String,
     val matchStart: Int,
     val matchEnd: Int,
+    /** UTF-16 coordinates in the original visible message, independent of snippet ellipses. */
+    val sourceRange: IntRange? = null,
 )
 
 data class AiConversationSearchResult(
@@ -54,13 +56,28 @@ internal object AiConversationSearch {
     }
 }
 
-internal fun AiConversationSearchResult.semanticMatches(query: String, limit: Int): AiConversationSearchResult {
+internal fun AiConversationSearchResult.semanticMatches(query: String, limit: Int, check: () -> Unit = {}): AiConversationSearchResult {
     if (query.isBlank()) return copy(hits = emptyList())
-    val documents = hits.mapIndexed { i, hit -> LocalSemanticRecall.Document(i.toString(), "", hit.snippet, hit.updated) }
+    val documents = hits.mapIndexed { i, hit ->
+        check()
+        LocalSemanticRecall.Document(i.toString(), "", hit.snippet, hit.updated)
+    }
     val matches = LocalSemanticRecall.search(documents, query, limit + 1)
+    check()
     return copy(hits = matches.take(limit).map { match ->
         val hit = hits[match.id.toInt()]
-        AiConversationSearch.hit(hit.projectId, hit.conversationId, hit.entryId, hit.title, hit.updated,
+        if (hit.sourceRange != null) hit else AiConversationSearch.hit(hit.projectId, hit.conversationId, hit.entryId, hit.title, hit.updated,
             hit.kind, hit.snippet, query) ?: hit.copy(snippet = if (hit.snippet.length <= 300) hit.snippet else hit.snippet.take(150) + " … " + hit.snippet.takeLast(150))
     }, partial = partial || matches.size > limit)
+}
+
+internal fun AiConversationSearchHit.passage(text: String, match: IntRange): AiConversationSearchHit {
+    var start = (match.first - 54).coerceAtLeast(0)
+    if (start > 0 && text[start].isLowSurrogate()) start--
+    var end = maxOf(start + 260, match.last + 32).coerceAtMost(text.length)
+    if (end < text.length && text[end].isLowSurrogate()) end++
+    val prefix = if (start == 0) "" else "…"
+    val snippet = prefix + text.substring(start, end) + if (end == text.length) "" else "…"
+    return copy(snippet = snippet, matchStart = match.first - start + prefix.length,
+        matchEnd = match.last + 1 - start + prefix.length, sourceRange = match)
 }

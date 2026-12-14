@@ -83,7 +83,13 @@ class MemoryUpgradeUiDeviceTest {
                 ui.capture("memory-upgrade/$theme-project-scope")
                 ui.click("项目使用 pnpm")
                 ui.await("Scoped detail includes aliases") { ui.has(R.string.agent_memory_details) && ui.has("前端依赖 · 包管理器") && ui.has(R.string.agent_memory_use_count) }
+                controller.beginTask("test-active", "workspace-mobile")
+                ui.click(R.string.memory_ignore_once)
+                ui.await("Ignored for this task only") { ui.has(R.string.memory_ignore_hint) && target.id in controller.state.value.ignored }
                 ui.capture("memory-upgrade/$theme-scoped-detail")
+                ui.click(R.string.memory_undo_ignore)
+                ui.await("Restored in this run") { target.id !in controller.state.value.ignored }
+                controller.finishTask("test-active")
                 ui.click(R.string.close)
                 ui.click(context.getString(R.string.agent_memory_filter_pending, 1))
                 ui.click("项目使用 pnpm")

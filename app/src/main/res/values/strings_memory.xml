@@ -117,4 +117,12 @@
     <string name="agent_memory_evidence">依据引用</string>
     <string name="agent_memory_rationale">整理理由</string>
     <string name="agent_memory_confirm_dismiss">确认忽略</string>
+    <string name="memory_ignore_once">本次任务不用</string>
+    <string name="memory_undo_ignore">本次恢复使用</string>
+    <string name="memory_ignore_hint">本次运行后续不再提供这条记忆。已经发送的内容无法撤回，其他任务不受影响。</string>
+    <string name="memory_mark_outdated">标记为过时</string>
+    <string name="memory_outdated">已过时</string>
+    <string name="memory_outdated_hint">这条记忆已暂停使用。恢复后才会再次提供给助手。</string>
+    <string name="memory_reactivate">恢复使用</string>
+    <string name="memory_review_same_title">同一范围还有不同的同名约定，请核对</string>
 </resources>

@@ -241,6 +241,7 @@ class ContextBudgetUiDeviceTest {
             val requestRow = context.getString(R.string.ai_request_row, 1, 1)
             await("diagnostics composition committed") { diagnosticsCommitted.get() && has(requestRow) }
             click(requestRow)
+            click(context.getString(R.string.request_section_info))
             val budget = context.getString(R.string.ai_context_estimated_request, tokenWindowLabel(6400), tokenWindowLabel(1000000), tokenWindowLabel(8192))
             val usage = context.getString(R.string.ai_request_tokens, "6240", "488", "2048")
             await("request budget and actual usage composed") { has(budget) && has(usage) }

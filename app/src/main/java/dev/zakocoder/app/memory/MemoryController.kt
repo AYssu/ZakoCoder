@@ -22,6 +22,7 @@ internal data class MemoryState(
     val busy: Boolean = false, val error: MemoryFailure? = null, val loaded: Boolean = false,
     val visible: List<AgentMemory> = emptyList(), val searching: Boolean = false,
     val pendingVisible: List<AgentMemory> = emptyList(),
+    val activeTask: String? = null, val activeWorkspace: String? = null, val ignored: Set<String> = emptySet(),
     val settings: MemorySettings = MemorySettings(), val uses: List<MemoryUseRecord> = emptyList(),
     val activity: MemoryActivity = MemoryActivity(),
 ) {
@@ -42,6 +43,18 @@ internal class MemoryController(private val repository: MemoryRepository, privat
     private var searchJob: Job? = null
     private val searchLock = Any()
     val state: StateFlow<MemoryState> = mutable.asStateFlow()
+
+    fun beginTask(task: String, workspace: String?) = mutable.update {
+        it.copy(activeTask = task, activeWorkspace = workspace, ignored = if (it.activeTask == task) it.ignored else emptySet())
+    }
+    fun finishTask(task: String) = mutable.update {
+        if (it.activeTask != task) it else it.copy(activeTask = null, activeWorkspace = null, ignored = emptySet())
+    }
+    fun ignoreForTask(task: String, id: String, ignore: Boolean) = mutable.update { current ->
+        if (current.activeTask != task || current.entries.none { it.id == id && it.enabled && !it.pending &&
+                MemoryPolicy.isInScope(it, current.activeWorkspace) }) current
+        else current.copy(ignored = if (ignore) current.ignored + id else current.ignored - id)
+    }
 
     fun load(): Job = scope.launch { operations.withLock {
         mutable.update { it.copy(loading = true, error = null) }
@@ -122,7 +135,7 @@ internal class MemoryController(private val repository: MemoryRepository, privat
                 val next = store.copy(entries = store.entries + candidate)
                 // Users explicitly opt in. Destructive operations and protected core entries always remain pending.
                 if (allowAutomaticApply && store.settings.autoApply && op in setOf(MemoryOperation.Create, MemoryOperation.Update) &&
-                    targets.none { id -> store.entries.any { it.id == id && it.core } } &&
+                    targets.none { id -> store.entries.any { it.id == id && (it.core || !it.enabled) } } &&
                     MemoryChanges.reviewCandidates(store.entries, candidate).isEmpty()) {
                     MemoryChanges.accept(next, proposalId)
                 } else next
@@ -143,8 +156,8 @@ internal class MemoryController(private val repository: MemoryRepository, privat
     }
     fun acceptProposal(id: String): Job = change { MemoryChanges.accept(it, id) }
     fun acceptProposals(ids: List<String>): Job = change { MemoryChanges.acceptAll(it, ids) }
-    fun setEnabled(id: String, enabled: Boolean): Job = change { store -> store.copy(entries = store.entries.map {
-        if (it.id == id && !it.pending) it.copy(enabled = enabled, version = UUID.randomUUID().toString(),
+    fun setEnabled(id: String, enabled: Boolean, outdated: Boolean = false): Job = change { store -> store.copy(entries = store.entries.map {
+        if (it.id == id && !it.pending) it.copy(enabled = enabled, outdated = !enabled && outdated, version = UUID.randomUUID().toString(),
             updatedAt = maxOf(System.currentTimeMillis(), it.updatedAt + 1)) else it
     }) }
     fun setAutomaticEnabled(enabled: Boolean): Job = change { it.copy(settings = it.settings.copy(automaticEnabled = enabled)) }
@@ -154,12 +167,12 @@ internal class MemoryController(private val repository: MemoryRepository, privat
 
     suspend fun contextFor(query: String, workspaceId: String? = null): MemoryContextSnapshot {
         val store = repository.loadStore()
-        return withContext(Dispatchers.Default) { MemoryPolicy.context(store.entries, query, workspaceId, store.uses) }
+        return withContext(Dispatchers.Default) { MemoryPolicy.context(store.entries.filterNot { it.id in state.value.ignored }, query, workspaceId, store.uses) }
     }
     suspend fun searchFor(query: String, limit: Int = 8, workspaceId: String? = null): List<AgentMemory> {
         val store = repository.loadStore()
         return withContext(Dispatchers.Default) {
-            val entries = store.entries.filter { it.enabled && !it.pending && MemoryPolicy.isInScope(it, workspaceId) &&
+            val entries = store.entries.filter { it.id !in state.value.ignored && it.enabled && !it.pending && MemoryPolicy.isInScope(it, workspaceId) &&
                 MemoryPolicy.isSafe(it) }
             val uses = store.uses.filter { it.workspaceId == null || it.workspaceId == workspaceId }
             MemoryPolicy.recall(entries, query, uses).take(limit.coerceIn(0, 16))
@@ -170,7 +183,7 @@ internal class MemoryController(private val repository: MemoryRepository, privat
     }
     suspend fun readFor(ids: List<String>, workspaceId: String? = null): List<AgentMemory> {
         val selected = ids.distinct().take(8).toSet()
-        return repository.load().filter { it.id in selected && it.enabled && !it.pending &&
+        return repository.load().filter { it.id in selected && it.id !in state.value.ignored && it.enabled && !it.pending &&
             MemoryPolicy.isInScope(it, workspaceId) && MemoryPolicy.isSafe(it) }
     }
     fun recordUse(ids: List<String>, conversationId: String, taskId: String, workspaceId: String?): Job = if (ids.isEmpty()) scope.launch {} else change { store ->

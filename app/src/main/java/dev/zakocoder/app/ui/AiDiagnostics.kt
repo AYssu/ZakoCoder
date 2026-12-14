@@ -62,9 +62,13 @@ internal fun AiRequestsPanel(state: AiState, modifier: Modifier = Modifier, usag
                     if (request.compaction) Text(stringResource(R.string.ai_phase_compacting), style = MaterialTheme.typography.labelSmall)
                     if (request.attempt > 1) Text(stringResource(R.string.ai_request_retry_badge, request.attempt, request.maxAttempts), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     val elapsed = requestElapsed(request)
-                    val status = stringResource(request.failure?.label ?: if (request.complete) R.string.ai_phase_completed else R.string.ai_phase_receiving)
+                    val status = stringResource(if (!request.serverReturn?.error.isNullOrBlank()) R.string.request_return_error else request.failure?.label ?: if (request.complete) R.string.ai_phase_completed else R.string.ai_phase_receiving)
                     Text(stringResource(R.string.ai_request_state, status, request.status?.toString() ?: "—", elapsed),
                         color = if (request.failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    request.serverReturn?.error?.takeIf { it.isNotBlank() }?.let { error ->
+                        Text(error.lineSequence().first().take(240), maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(Modifier.fillMaxWidth()) {
                         listOf(R.string.ai_token_input to request.inputTokens, R.string.ai_token_output to request.outputTokens, R.string.ai_token_cached to request.cachedTokens).forEach { (label, value) ->
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -81,42 +85,14 @@ internal fun AiRequestsPanel(state: AiState, modifier: Modifier = Modifier, usag
     }
     if (limits) WorkbenchAlertDialog(onDismissRequest = { limits = false }, title = { Text(stringResource(R.string.ai_data_details)) }, text = { Text(stringResource(R.string.ai_log_limits)) }, confirmButton = { WorkbenchDialogButton(onClick = { limits = false }) { Text(stringResource(R.string.close)) } })
     state.requests.find { it.id == selected }?.let { request ->
-        AiFullScreen(stringResource(R.string.ai_request_details), { selected = null }) {
-            val clipboard = LocalClipboardManager.current
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SelectionContainer { Text(stringResource(R.string.ai_request_identity, request.id, request.model, request.origin,
-                    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(request.started)), request.finish.ifBlank { "—" }), style = MaterialTheme.typography.bodySmall) }
-                Text(stringResource(R.string.ai_request_protocol, stringResource(protocolLabel(dev.zakocoder.app.ai.AiApiProtocol.entries.firstOrNull { it.name == request.apiProtocol } ?: dev.zakocoder.app.ai.AiApiProtocol.ChatCompletions))),
-                    style = MaterialTheme.typography.bodySmall)
-                val status = stringResource(request.failure?.label ?: if (request.complete) R.string.ai_phase_completed else R.string.ai_phase_receiving)
-                Text(stringResource(R.string.ai_request_state, status, request.status?.toString() ?: "—", requestElapsed(request)), style = MaterialTheme.typography.bodySmall)
-                request.failure?.let { Text(stringResource(it.label), color = MaterialTheme.colorScheme.error) }
-                if (request.maxAttempts > 1) {
-                    Text(stringResource(R.string.ai_request_retry_attempt, request.attempt, request.maxAttempts, request.retryDelayMs), style = MaterialTheme.typography.bodySmall)
-                    Text(stringResource(R.string.ai_request_retry_group, request.retryGroup, request.retryReason.ifBlank { "—" }), style = MaterialTheme.typography.bodySmall)
-                }
-                if (request.diagnostic.isNotEmpty()) Text(stringResource(R.string.ai_request_diagnostic, request.diagnostic), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                if (request.estimatedContextTokens > 0) Text(stringResource(R.string.ai_context_estimated_request, tokenWindowLabel(request.estimatedContextTokens), tokenWindowLabel(request.contextWindowTokens.toLong()), tokenWindowLabel(request.contextOutputReserveTokens.toLong())), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.ai_request_metrics, request.contextChars, request.requestBytes, request.textChars, request.argumentChars, request.events, request.bytes), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.ai_request_latency, request.firstEvent?.toString() ?: "—", request.firstText?.toString() ?: "—"), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.ai_request_tokens, request.inputTokens?.toString() ?: stringResource(R.string.ai_usage_missing), request.outputTokens?.toString() ?: stringResource(R.string.ai_usage_missing), request.cachedTokens?.toString() ?: stringResource(R.string.ai_usage_missing)))
-                StreamChart(request)
-                Text(stringResource(R.string.ai_request_timeline), style = MaterialTheme.typography.labelLarge)
-                DiagnosticCode(request.points.joinToString("\n") { "${it.ms / 1000.0} / ${it.events} / ${it.chars} / ${it.bytes}" })
-                Text(stringResource(R.string.ai_request_body), style = MaterialTheme.typography.labelLarge)
-                DiagnosticCode(request.request)
-                Text(stringResource(R.string.ai_response_body), style = MaterialTheme.typography.labelLarge)
-                DiagnosticCode(request.response)
-                if (request.truncated) Text(stringResource(R.string.ai_log_truncated), color = MaterialTheme.colorScheme.error)
-                Text(stringResource(R.string.ai_log_limits), style = MaterialTheme.typography.bodySmall)
-                WorkbenchSecondaryButton(onClick = { clipboard.setText(AnnotatedString(request.encode().toString(2))) }) { Text(stringResource(R.string.ai_log_copy)) }
-            }
+        key(request.id) {
+            RequestDetail(request, state.requests, onSelect = { selected = it }, close = { selected = null })
         }
     }
 }
 
 @Composable
-private fun StreamChart(request: AiRequestLog) {
+internal fun StreamChart(request: AiRequestLog) {
     val color = MaterialTheme.colorScheme.primary
     val points = request.points
     if (points.size < 2) return
@@ -331,7 +307,7 @@ internal fun AiSkillsPanel(state: AiState, controller: AiController, modifier: M
         dismissButton = { WorkbenchDialogButton(enabled = !deleteBusy, onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } }) }
 }
 @Composable
-internal fun AiFullScreen(title: String, close: () -> Unit, animateExit: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+internal fun AiFullScreen(title: String, close: () -> Unit, animateExit: Boolean = true, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     var requestDismiss by remember { mutableStateOf(close) }
     Dialog(onDismissRequest = { requestDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = androidx.compose.ui.platform.LocalView.current
@@ -355,7 +331,8 @@ internal fun AiFullScreen(title: String, close: () -> Unit, animateExit: Boolean
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).imePadding()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     WorkbenchIconButton(onClick = back.close) { WorkbenchIcon(Glyph.Back, description = stringResource(R.string.close)) }
-                    Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    action?.invoke()
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 content()
@@ -365,7 +342,7 @@ internal fun AiFullScreen(title: String, close: () -> Unit, animateExit: Boolean
 }
 
 @Composable
-private fun requestElapsed(request: AiRequestLog): Long {
+internal fun requestElapsed(request: AiRequestLog): Long {
     val now by produceState(System.currentTimeMillis(), request.id, request.complete) {
         while (!request.complete) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(500) }
     }

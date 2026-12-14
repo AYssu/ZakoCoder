@@ -30,6 +30,9 @@ import dev.zakocoder.app.ai.AiSlashCommandId
 import dev.zakocoder.app.ai.AiSlashCommands
 import dev.zakocoder.app.ai.AiSlashParseResult
 import dev.zakocoder.app.ai.AiRole
+import dev.zakocoder.app.ai.choiceAt
+import dev.zakocoder.app.ai.replyChoices
+import dev.zakocoder.app.ai.retryMayRepeatActions
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -78,7 +81,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     var commands by rememberSaveable(state.projectId, state.conversationId) { mutableStateOf(false) }
     var commandsTurn by rememberSaveable(state.projectId, state.conversationId) { mutableIntStateOf(0) }
     var checkpoints by remember { mutableStateOf(false) }
-    var retryTarget by remember(state.projectId, state.conversationId) { mutableStateOf<dev.zakocoder.app.ai.AiEntry?>(null) }
+    var retryTarget by remember(state.projectId, state.conversationId, state.replyPath) { mutableStateOf<dev.zakocoder.app.ai.AiEntry?>(null) }
     var editingMessage by remember { mutableStateOf(false) }
     var messageActionError by remember(state.projectId, state.conversationId) { mutableStateOf<Int?>(null) }
     var attaching by remember { mutableStateOf(false) }
@@ -134,6 +137,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     var permissions by remember { mutableStateOf(false) }
     var choose by remember { mutableStateOf(false) }
     var planDetails by remember(state.projectId, state.conversationId) { mutableStateOf(false) }
+    var taskCenterOpen by rememberSaveable { mutableStateOf(false) }
     var detailPanel by rememberSaveable(state.projectId, state.conversationId) { mutableStateOf<String?>(null) }
     val composerFocusDismiss = rememberComposerFocusDismissState()
     val composerState = rememberSaveableStateHolder()
@@ -148,6 +152,8 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     val focusRequest by workbench.ai.conversationFocus.collectAsStateWithLifecycle()
     var highlightedEntry by remember(state.projectId, state.conversationId) { mutableStateOf<String?>(null) }
     var revealedRequest by remember(state.projectId, state.conversationId) { mutableStateOf<dev.zakocoder.app.ai.AiConversationFocus?>(null) }
+    var matchedText by remember(state.projectId, state.conversationId) { mutableStateOf<Pair<String, IntRange>?>(null) }
+    matchedText?.let { (body, range) -> AiFullText(body, range) { matchedText = null } }
     LaunchedEffect(focusRequest?.requestId, state.projectId, state.conversationId, state.restoring, state.permissionsLoading, displayActivity.entries, pageInteractive) {
         val request = focusRequest ?: return@LaunchedEffect
         if (!pageInteractive || request.projectId != state.projectId || request.conversationId != state.conversationId || state.restoring || state.permissionsLoading) return@LaunchedEffect
@@ -161,6 +167,15 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
             // then brings its own output into view after the existing expansion animation.
             androidx.compose.runtime.withFrameNanos { }
             listState.scrollToItem(index)
+            request.sourceRange?.let { range ->
+                val entry = state.timeline.firstOrNull { it.id == request.entryId }
+                val body = entry?.let {
+                    if (it.role == AiRole.User) it.text.take((it.inputLength ?: it.text.substringBefore("\n\n[Referenced ").length).coerceIn(0, it.text.length))
+                    else it.text
+                }
+                if (body != null && !range.isEmpty() && range.first >= 0 && range.last < body.length) matchedText = body to range
+                else messageActionError = R.string.ai_message_retry_unavailable
+            }
         } else if (request.entryId.isNotBlank()) messageActionError = R.string.ai_message_retry_unavailable
         workbench.ai.consumeConversationFocus(request.requestId)
     }
@@ -207,6 +222,8 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                         onClick = { more = false; history = true }),
                     DropdownItem(text = stringResource(R.string.ai_file_changes_title), icon = { WorkbenchIcon(Glyph.File, it) },
                         onClick = { more = false; detailPanel = "changes" }),
+                    DropdownItem(text = stringResource(R.string.center_title), icon = { WorkbenchIcon(Glyph.History, it) },
+                        onClick = { more = false; taskCenterOpen = true }),
                     DropdownItem(text = stringResource(R.string.ai_agent_settings), icon = { WorkbenchIcon(Glyph.Settings, it) },
                         onClick = { more = false; detailPanel = "agents" }),
                     DropdownItem(text = stringResource(R.string.ai_current_plan), icon = { WorkbenchIcon(Glyph.Check, it) }, enabled = state.plan.isNotEmpty(),
@@ -230,9 +247,11 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
         if (state.error.isNotEmpty()) Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (!state.active && state.resumePoint != null && state.questionContinuation == null) {
             if (state.resumePoint?.uncertain == true) Text(stringResource(R.string.ai_resume_uncertain), style = MaterialTheme.typography.bodySmall)
-            WorkbenchTextButton(onClick = rememberWorkbenchClickFeedback {
+            ResumeProgressBar(state, onChanges = { detailPanel = "changes" }, onLog = { event ->
+                state.projectId?.let { workbench.ai.focusConversationEntry(it, state.conversationId, event) }
+            }, onAgents = { detailPanel = "agents" }) {
                 if (!workbench.ai.resumeInterrupted()) messageActionError = R.string.ai_command_unavailable
-            }, enabled = !state.historyError && !state.restoring) { Text(stringResource(R.string.ai_resume_task)) }
+            }
         } else if (!state.active && state.taskDiagnostic.startsWith("task_budget:")) WorkbenchTextButton(onClick = { workbench.ai.continueBudget() }, enabled = !state.historyError) {
             Text(stringResource(R.string.ai_budget_continue))
         }
@@ -335,7 +354,23 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     if (lastAnswers[entry.turn] == null && !(state.active && entry.turn == state.turn))
                         AiConversationChangeCard(state, entry.turn, workbench.editor.languages, workbench.ai::undo,
                             changeReads::checkpoints, changeReads::changes, compact = true)
-                    if (!((state.active || state.questionContinuation != null) && entry.turn == state.turn)) AiTurnFooter(state, entry.turn)
+                    if (!((state.active || state.questionContinuation != null) && entry.turn == state.turn)) {
+                        if (state.otherReplies.isNotEmpty()) {
+                            val choices = state.replyChoices(entry.turn)
+                            if (choices.size > 1) AiReplyPicker(choices.indexOf(state.choiceAt(entry.turn)), choices.size,
+                                !state.active && !state.permissionsLoading && !state.restoring && state.questionContinuation == null) { index, delete ->
+                                val projectId = state.projectId ?: return@AiReplyPicker
+                                val owner = state.conversationId
+                                uiScope.launch {
+                                    if (workbench.ai.switchReply(projectId, owner, entry.turn, entry.id, choices[index], delete)) {
+                                        messageActionError = null
+                                        follow = false
+                                    } else messageActionError = R.string.ai_reply_switch_failed
+                                }
+                            }
+                        }
+                        AiTurnFooter(state, entry.turn)
+                    }
                 }
                 }
             }
@@ -561,16 +596,22 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     retryTarget?.let { selected ->
         val ownerProject = state.projectId
         val ownerConversation = state.conversationId
-        AiMessageRetryDialog(selected, editingMessage, onDismiss = { retryTarget = null }, onConfirm = { text ->
+        val later = state.turn - selected.turn
+        val mayRepeat = state.retryMayRepeatActions(selected.turn)
+        val resend: (String?) -> Unit = { text ->
             retryTarget = null
             messageActionError = null
             if (ownerProject != null) uiScope.launch {
-                val sent = workbench.ai.retryTurn(ownerProject, ownerConversation, selected.turn, text)
+                val sent = workbench.ai.retryTurn(ownerProject, ownerConversation, selected.turn, text, selected.id)
                 if (sent) { follow = true }
                 else if (workbench.ai.state.value.let { it.projectId == ownerProject && it.conversationId == ownerConversation }) messageActionError = R.string.ai_message_retry_unavailable
             }
-        })
+        }
+        if (!editingMessage && selected.originalInput.length <= 16000 && later == 0 && !mayRepeat) {
+            LaunchedEffect(selected.id) { resend(null) }
+        } else AiMessageRetryDialog(selected, editingMessage, { retryTarget = null }, resend, later, mayRepeat)
     }
+    if (taskCenterOpen) WorkspaceTaskPage(workbench) { taskCenterOpen = false }
     if (detailPanel == "agents") WorkbenchSheet(stringResource(R.string.ai_agent_settings), { detailPanel = null }) {
         AiAgentSettings(state, workbench.ai)
     }

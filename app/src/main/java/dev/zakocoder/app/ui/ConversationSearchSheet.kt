@@ -32,7 +32,7 @@ import java.util.Date
 internal fun ConversationSearchSheet(
     projects: List<Project>,
     search: suspend (String) -> AiConversationSearchResult,
-    onHit: (projectId: String, conversationId: String, entryId: String) -> Unit,
+    onHit: (AiConversationSearchHit) -> Unit,
     onDismiss: () -> Unit,
     revision: Any? = null,
     semanticSearch: (suspend (String) -> AiConversationSearchResult)? = null,
@@ -101,7 +101,7 @@ internal fun ConversationSearchSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(found.hits, key = { index, hit -> "${hit.projectId}:${hit.conversationId}:${hit.entryId}:${hit.kind}:$index" }) { _, hit ->
                             SearchHit(hit, projectNames[hit.projectId].orEmpty()) {
-                                onHit(hit.projectId, hit.conversationId, hit.entryId)
+                                onHit(hit)
                             }
                         }
                     }

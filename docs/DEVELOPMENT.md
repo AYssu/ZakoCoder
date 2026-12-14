@@ -98,3 +98,16 @@ adb -s SERIAL shell am instrument -w -e class 'dev.zakocoder.app.DirectoryRetryD
 报告修改后的实际行为、运行的命令与结果、适用 Android／架构及未覆盖项。不把测试编译、fixture、单台设备或有限模型兼容性扩展为全部平台通过。脱敏截图与摘要作为 PR 证据，不将临时日志、凭据、设备标识或本地路径写进公开规范。
 
 源码、测试、[产品说明](PRODUCT.md)和[路线图](ROADMAP.md)应保持一致；功能目标不能提前标记完成。发布检查见[发布流程](RELEASING.md)。
+
+
+## 长对话本地性能对照
+
+使用隔离包 `-PruntimeVerification=true`、同一设备和构建类型，安装应用和 androidTest 包后运行以下本地夹具，不需要真实供应商或模型账号。对照前后固定显示设置，避免同时执行其他设备任务。
+
+```sh
+adb shell am instrument -w -e sendPerformanceLabel baseline -e class dev.zakocoder.app.AiSendPerformanceDeviceTest#isolatedSendAcrossRetainedContextSizes dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e readingFrames true -e class dev.zakocoder.app.ui.AiReadingBehaviorDeviceTest#actualConversationReasoningDragRetainsPositionDuringContinuousStream,dev.zakocoder.app.ui.AiReadingBehaviorDeviceTest#actualConversationReasoningDragRetainsPositionDuringContinuousStreamNight dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner
+adb exec-out run-as dev.zakocoder.app.runtimecheck tar -cf - -C cache performance > .local/reading-performance.tar
+```
+
+`send-baseline.json` 在空、约一百万和四百万 UTF-16 字符下各测三次，区分同步发送、测试服务收到请求、控制器观察到首段；包含本机组包和传输，不等于真实模型响应或首帧上屏。`reading-day.json`、`reading-night.json` 使用持续流式思考、手动拖动、暂停和回到最新，记录 Window FrameMetrics 总耗时 P95、超过单刷新周期的帧比例、丢样数、采样时 Java 堆峰值与内外层滚动漂移。帧预算超限不等于实际掉帧数；模拟器和 Debug 数据不可用于宣称正式版真机流畅度。报告只保存在测试包缓存。

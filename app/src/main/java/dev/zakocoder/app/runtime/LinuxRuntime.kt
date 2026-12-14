@@ -47,6 +47,7 @@ internal fun installAdmission(installed: Boolean, directoryPresent: Boolean): In
 class LinuxRuntime(private val context: Context, private val proxyCredentials: () -> NetworkProxy.Credentials? = { null }) {
     /** Installed by Workbench; invoked on IO before every project process. */
     var projectDirectory: ((String) -> File)? = null
+    internal val projectEnvironment = WorkspaceEnvironment(context)
     val home = File(context.filesDir, "linux-runtime")
     val root = File(home, "rootfs")
     val workspaces = File(context.filesDir, "workspaces")
@@ -373,6 +374,7 @@ class LinuxRuntime(private val context: Context, private val proxyCredentials: (
             // Insert the explicit project bind before argv of /usr/bin/env, never into shell text.
             val envIndex = args.indexOf("/usr/bin/env")
             args.addAll(envIndex, listOf("-b", "${source.absolutePath}:/workspace/$projectId"))
+            projectEnvironment.apply(projectId, args)
         }
         if (projectId != null && script == null) {
             // A friendly prompt is display-only. Do not interpolate project names into shell source.
