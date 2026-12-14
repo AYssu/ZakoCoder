@@ -138,7 +138,7 @@ internal class AiAgentTeam(
             "discard" -> {
                 require(child.job.isCompleted)
                 drafts.release(child.id)
-                update(child, child.row.copy(drafts = emptyList()))
+                update(child, child.row.copy(drafts = emptyList(), discarded = child.row.discarded + child.row.drafts, conflicted = false))
             }
             "continue" -> {
                 val running = child.row.status == "running"
@@ -154,13 +154,16 @@ internal class AiAgentTeam(
         val child = requireNotNull(members[id])
         require(child.job.isCompleted && child.role == "worker" && allowed(child.role))
         val review = drafts.review(id)
-        if (review.conflicts.isNotEmpty()) throw AiFileFailure(AiFileFailure.Reason.FILE_CONFLICT)
+        if (review.conflicts.isNotEmpty()) {
+            update(child, child.row.copy(conflicted = true))
+            throw AiFileFailure(AiFileFailure.Reason.FILE_CONFLICT)
+        }
         return review.changes.single { it.path == path }
     }
     fun applied(change: AgentDraftWorkspace.Change) {
         drafts.applied(change)
         val child = members.getValue(change.owner)
-        update(child, child.row.copy(drafts = child.row.drafts - change.path))
+        update(child, child.row.copy(drafts = child.row.drafts - change.path, applied = child.row.applied + change.path, conflicted = false))
         if (child.row.drafts.isEmpty()) drafts.release(change.owner)
     }
     suspend fun close() {

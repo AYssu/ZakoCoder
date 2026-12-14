@@ -32,6 +32,58 @@ class AiAgentOptimizationDeviceTest {
     private fun delegate(vararg roles: String) = AiCall("delegate", "delegate_readonly", JSONObject().put("tasks", JSONArray(roles.map {
         JSONObject().put("role", it).put("task", "Inspect answer.txt and return paths and evidence") })).toString())
 
+    /** Fixed response scripts compare scheduling overhead, not the quality or speed of a real provider. */
+    @Test(timeout = 180000) fun compareSingleAndDelegatedTasks() = runBlocking {
+        val rows = JSONArray()
+        for (scenario in listOf("small", "modules", "dependent", "review")) for (enabled in listOf(false, true)) {
+            AiDeviceTest.Fixture(context).use { f ->
+                val h = Harness(f)
+                val files = if (scenario in setOf("modules", "dependent")) listOf("a.txt", "b.txt") else listOf("a.txt")
+                files.forEach { File(h.project, it).writeText("base") }
+                lateinit var ai: AiController
+                main { ai = h.controller(); ai.select("comparison") }; ready(ai)
+                main { ai.setPolicy(AiPolicy(AiPermission.Allow)); ai.setAutomaticDelegation(enabled) }
+                await { !ai.state.value.permissionsSaving && !ai.models.state.value.loading }
+                val delegated = enabled && scenario in setOf("modules", "review")
+                if (delegated) {
+                    val tasks = JSONArray().put(JSONObject().put("role", "reviewer").put("task", "Review a.txt"))
+                    f.enqueue(calls = listOf(AiCall("delegate", "delegate_readonly", JSONObject().put("tasks", tasks).toString())))
+                    f.enqueue(calls = listOf(AiCall("child", "read_file", """{"path":"a.txt"}""")))
+                    f.enqueue("Reviewed a.txt")
+                }
+                for ((i, path) in files.withIndex()) {
+                    if (!delegated || scenario != "review") f.enqueue(calls = listOf(AiCall("read$i", "read_file", """{"path":"$path"}""")))
+                    if (scenario != "review") {
+                        val next = if (scenario == "dependent" && i == 1) "uses-a" else "updated"
+                        f.enqueue(calls = listOf(AiCall("write$i", "write_file", """{"path":"$path","content":"$next"}""")))
+                    }
+                }
+                f.enqueue("Done")
+                val start = android.os.SystemClock.elapsedRealtime()
+                main { assertTrue(ai.send("Complete the $scenario fixture")) }
+                await { !ai.state.value.active || ai.state.value.events.isNotEmpty() }
+                val first = android.os.SystemClock.elapsedRealtime() - start
+                await { !ai.state.value.active }
+                val state = ai.state.value
+                assertEquals(state.error, AiPhase.Completed, state.phase)
+                assertEquals(delegated, state.agentRecords.isNotEmpty())
+                assertTrue(state.agentRecords.all { it.status == "completed" && !ai.currentAgent(it.id) })
+                files.forEachIndexed { i, path ->
+                    val expected = when { scenario == "review" -> "base"; scenario == "dependent" && i == 1 -> "uses-a"; else -> "updated" }
+                    assertEquals(expected, File(h.project, path).readText())
+                }
+                val reads = state.events.filter { it.tool == AiTool.ReadFile }.map { it.target }
+                val usage = state.taskUsage
+                rows.put(JSONObject().put("case", scenario).put("enabled", enabled).put("delegated", delegated)
+                    .put("passed", true).put("first_tool_ms", first).put("elapsed_ms", android.os.SystemClock.elapsedRealtime() - start)
+                    .put("requests", usage.requests).put("estimated_requests", usage.estimatedRequests)
+                    .put("tokens_including_estimates", usage.tokens).put("repeated_reads", reads.size - reads.distinct().size)
+                    .put("applied_files", state.agentRecords.sumOf { it.applied.size }))
+            }
+        }
+        File(context.cacheDir, "agent-comparison.json").writeText(rows.toString(2))
+    }
+
     @Test(timeout = 90000) fun disabledAndUnusedDelegationBothKeepSimpleTaskAtOneRequest() = runBlocking {
         for (enabled in listOf(false, true)) AiDeviceTest.Fixture(context).use { f ->
             val h = Harness(f); lateinit var ai: AiController

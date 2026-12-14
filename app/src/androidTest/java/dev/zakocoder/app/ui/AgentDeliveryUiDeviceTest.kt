@@ -205,6 +205,7 @@ class AgentDeliveryUiDeviceTest {
                 ui.click(back)
                 ui.click(context.getString(R.string.team_summary, 2, 0, 2))
                 ui.await("Agent activities loaded") { ui.has(workerTask) && ui.has(R.string.team_routes) }
+                assertTrue(ui.has(R.string.agent_apply_expired))
                 assertFalse(ai.state.value.autoVerify)
                 ui.tap(context.getString(R.string.verification_auto_title))
                 ui.await("Auto verification switch updates both controller and history") {
