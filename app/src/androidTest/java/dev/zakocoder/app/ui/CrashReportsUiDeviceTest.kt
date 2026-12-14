@@ -106,14 +106,27 @@ class CrashReportsUiDeviceTest {
                     node.text?.toString() in setOf("Downloads", "下载") &&
                         generateSequence(node) { it.parent }.any { it.viewIdResourceName?.endsWith("/roots_list") == true }
                 }
-                await("Downloads root list entry") { downloadsRoot() != null }
-                systemClick(requireNotNull(downloadsRoot()))
+                // DocumentsUI may rebuild its root list between accessibility snapshots.
+                // Click the visible node we actually observed, before waiting for another frame.
+                await("Downloads root list entry") {
+                    val root = downloadsRoot()?.takeIf { it.isVisibleToUser && it.isEnabled } ?: return@await false
+                    systemClick(root)
+                    true
+                }
                 await("Root drawer closed") { systemNodes().none { it.isVisibleToUser && it.viewIdResourceName?.endsWith("/roots_list") == true } }
-                val field = systemNodes().first { it.isEditable }
-                assertTrue(field.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,
-                    android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name) }))
-                val save = systemNodes().first { it.text?.toString()?.uppercase() in setOf("SAVE", "保存") && it.isEnabled }
-                systemClick(save)
+                await("Editable destination in DocumentsUI") {
+                    val field = systemNodes().firstOrNull { it.isEditable && it.isVisibleToUser && it.isEnabled } ?: return@await false
+                    field.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name) })
+                }
+                await("Save named crash report") {
+                    val nodes = systemNodes()
+                    if (nodes.none { it.isEditable && it.text?.toString() == name }) return@await false
+                    val save = nodes.firstOrNull { it.text?.toString()?.uppercase() in setOf("SAVE", "保存") && it.isVisibleToUser && it.isEnabled }
+                        ?: return@await false
+                    systemClick(save)
+                    true
+                }
                 await("Exported own fixture") { output.isFile && output.length() > 0 }
                 assertEquals(store.snapshot(), output.readText())
                 assertFalse(output.readText().contains("private fixture message excluded"))
