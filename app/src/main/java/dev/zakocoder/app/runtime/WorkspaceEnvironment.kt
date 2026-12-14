@@ -17,13 +17,20 @@ internal class WorkspaceEnvironment(private val context: Context) {
         return File(root, id).also { require(!Files.isSymbolicLink(it.toPath())) }
     }
     suspend fun enabled(id: String): Boolean = withContext(Dispatchers.IO) { prefs.getBoolean(id, false) }
+    // KTX edit returns Unit. A failed synchronous commit must not be shown as a saved preference.
+    @android.annotation.SuppressLint("UseKtx")
+    private fun persist(id: String, value: Boolean?) {
+        val editor = prefs.edit()
+        if (value == null) editor.remove(id) else editor.putBoolean(id, value)
+        check(editor.commit())
+    }
     suspend fun set(id: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         val folder = directory(id)
         if (enabled) Files.createDirectories(folder.toPath())
-        check(prefs.edit().putBoolean(id, enabled).commit())
+        persist(id, enabled)
     }
     suspend fun forget(id: String) = withContext(Dispatchers.IO) {
-        check(prefs.edit().remove(id).commit())
+        persist(id, null)
         PrivateFiles.deleteTree(directory(id))
     }
     suspend fun apply(id: String, args: MutableList<String>) {

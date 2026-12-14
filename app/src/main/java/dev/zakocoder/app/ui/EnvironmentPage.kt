@@ -30,6 +30,9 @@ import dev.zakocoder.app.WorkbenchState
 import dev.zakocoder.app.projects.ProjectKind
 import dev.zakocoder.app.runtime.*
 import dev.zakocoder.app.workflow.ProjectRun
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -37,6 +40,7 @@ import kotlinx.coroutines.withContext
 internal fun EnvironmentPage(workbench: Workbench, state: WorkbenchState, onTerminal: () -> Unit, onProjects: () -> Unit, onAi: ((String) -> Unit)? = null) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val project = state.project
+    val taskRunning by remember(workbench) { workbench.ai.state.map { it.active }.distinctUntilChanged() }.collectAsStateWithLifecycle(true)
     val resourcePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(workbench::installRuntime) }
     var maintenance by remember { mutableStateOf(false) }
     var repair by remember { mutableStateOf(false) }
@@ -112,7 +116,7 @@ internal fun EnvironmentPage(workbench: Workbench, state: WorkbenchState, onTerm
         } }
         if (project != null && !project.general) item(key = "package-cache:${project.id}") {
             WorkbenchCard(Modifier.fillMaxWidth()) {
-                WorkspaceEnvironmentOption(workbench.runtime.projectEnvironment, project.id, state.installed && !state.busy && !workbench.ai.state.value.active)
+                WorkspaceEnvironmentOption(workbench.runtime.projectEnvironment, project.id, state.installed && !state.busy && !taskRunning)
             }
         }
         item { ToolBundleList(workbench, state, selectedBundles, { selectedBundles = it }, onTerminal) }

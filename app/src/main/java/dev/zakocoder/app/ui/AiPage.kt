@@ -134,6 +134,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     var permissions by remember { mutableStateOf(false) }
     var choose by remember { mutableStateOf(false) }
     var planDetails by remember(state.projectId, state.conversationId) { mutableStateOf(false) }
+    var taskCenterOpen by rememberSaveable { mutableStateOf(false) }
     var detailPanel by rememberSaveable(state.projectId, state.conversationId) { mutableStateOf<String?>(null) }
     val composerFocusDismiss = rememberComposerFocusDismissState()
     val composerState = rememberSaveableStateHolder()
@@ -218,6 +219,8 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                         onClick = { more = false; history = true }),
                     DropdownItem(text = stringResource(R.string.ai_file_changes_title), icon = { WorkbenchIcon(Glyph.File, it) },
                         onClick = { more = false; detailPanel = "changes" }),
+                    DropdownItem(text = stringResource(R.string.center_title), icon = { WorkbenchIcon(Glyph.History, it) },
+                        onClick = { more = false; taskCenterOpen = true }),
                     DropdownItem(text = stringResource(R.string.ai_agent_settings), icon = { WorkbenchIcon(Glyph.Settings, it) },
                         onClick = { more = false; detailPanel = "agents" }),
                     DropdownItem(text = stringResource(R.string.ai_current_plan), icon = { WorkbenchIcon(Glyph.Check, it) }, enabled = state.plan.isNotEmpty(),
@@ -584,6 +587,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
             }
         })
     }
+    if (taskCenterOpen) WorkspaceTaskPage(workbench) { taskCenterOpen = false }
     if (detailPanel == "agents") WorkbenchSheet(stringResource(R.string.ai_agent_settings), { detailPanel = null }) {
         AiAgentSettings(state, workbench.ai)
     }
