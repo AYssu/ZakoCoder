@@ -1932,10 +1932,9 @@ class AiController(private val context: Context, root: (String) -> File, private
             dynamicContext.update("resume", resume.guidance + "\n" + metadata())
         }
         var lastRequest = if (continuation == null) text else mutable.value.questions.single { it.id == continuation.questionId }.answer ?: text
+        val boundaries = TaskBoundaries(id, usageConversation, taskTurn, resumeOwner)
         suspend fun captureBoundary() {
-            val boundary = withContext(Dispatchers.Default) {
-                AiTaskResume.capture(messages, turnStart, taskTurn, id, usageConversation, resumeOwner, lastRequest, mode.readOnly)
-            }
+            val boundary = boundaries.capture(messages, turnStart, lastRequest, mode.readOnly)
             requireTaskOwner()
             mutable.update { it.copy(resumePoint = boundary) }
         }
@@ -2069,27 +2068,11 @@ class AiController(private val context: Context, root: (String) -> File, private
                     }
                 }
             }
-        // Do not automatically repeat any pre-interruption command, including uncertain bodies.
-        fun changed(state: AiState, event: AiToolEvent): Boolean = event.turn == taskTurn &&
-            (event.status == AiToolStatus.Succeeded && event.tool in setOf(AiTool.WriteFile, AiTool.EditFile) ||
-             event.tool == AiTool.RunCommand && verificationKind(event.target) == AiVerificationKind.Other &&
-                state.commandChanges.any { it.id.startsWith(event.id + ":") && it.before != it.after })
-        var checkedChanges = if (resume != null) mutable.value.events.lastOrNull { changed(mutable.value, it) }?.id else null
-        val deniedChecks = mutable.value.events.filter { it.turn == taskTurn && it.tool == AiTool.RunCommand && it.status == AiToolStatus.Denied }
-            .mapTo(mutableSetOf()) { it.target }
-        var verificationPasses = 0
+        val verification = VerificationPlan(mutable.value, taskTurn, resume != null)
         suspend fun verifyChanges(): Boolean {
             val state = mutable.value
-            if (!state.autoVerify || state.planningMode || verificationPasses >= 2 ||
-                state.policy.permission(AiTool.ReadFile) != AiPermission.Allow || state.policy.permission(AiTool.RunCommand) == AiPermission.Deny) return false
-            val events = state.events.filter { it.turn == taskTurn }
-            val recent = events.indexOfLast { changed(state, it) }
-            if (recent < 0 || checkedChanges == events[recent].id) return false
-            checkedChanges = events[recent].id
-            val prior = events.drop(recent + 1).filter { it.tool == AiTool.RunCommand }.map { it.target }.toSet()
-            val checks = suggestVerification(files, id).filterNot { it in prior || it in deniedChecks }.take(2)
+            val checks = verification.next(state) { suggestVerification(files, id) }
             if (checks.isEmpty()) return false
-            verificationPasses++
             val receipts = JSONArray()
             for (command in checks) {
                 currentCoroutineContext().ensureActive()
@@ -2116,7 +2099,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                 val result = mutable.value.events.singleOrNull { it.id == key }
                 receipts.put(JSONObject().put("command", command).put("status", result?.status?.name ?: "unknown")
                     .put("exit_code", result?.exitCode ?: JSONObject.NULL).put("output", contextExcerpt(result?.output.orEmpty(), 4000)))
-                if (result?.status == AiToolStatus.Denied) deniedChecks += command
+                if (result?.status == AiToolStatus.Denied) verification.denied(command)
                 if (result?.status != AiToolStatus.Succeeded) break
             }
             if (receipts.length() == 0) return false
@@ -2227,7 +2210,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                 }
                 // Compression may still leave oversized pinned rules/prompt; never loop or send over budget.
                 if (!budget.fits) throw AiTransportException(kind = AiFailure.ContextLimit, diagnostic = "estimated_context_token_window_exceeded")
-                if (mutable.value.resumePoint == null || budget.shouldCompress || mutable.value.resumePoint?.uncertain == true)
+                if (boundaries.needsSnapshot(mutable.value.resumePoint, budget))
                     captureBoundary()
                 val round = mutable.value.round + 1
                 mutable.update { it.copy(phase = AiPhase.Requesting, round = round, contextChars = measured.second, estimatedContextTokens = budget.inputTokens, contextWindowTokens = budget.windowTokens, contextOutputReserveTokens = budget.outputReserveTokens, reasoningEntryId = null) }
@@ -2465,7 +2448,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             },
             commit = { _, call, event, result ->
                 val status = mutable.value.events.firstOrNull { it.id == event.id }?.status
-                if (status == AiToolStatus.Denied && event.tool == AiTool.RunCommand) deniedChecks += event.target
+                if (status == AiToolStatus.Denied && event.tool == AiTool.RunCommand) verification.denied(event.target)
                 session.toolResult(toolFingerprint(call), status in setOf(AiToolStatus.Failed, AiToolStatus.Denied))
                 publishUsage()
                 append("${call.name}: $result", visible = false)
