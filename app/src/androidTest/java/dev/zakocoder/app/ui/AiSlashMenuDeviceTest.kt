@@ -308,11 +308,26 @@ class AiSlashMenuDeviceTest {
                     }
                     val skill = wb.ai.globalSkills.value.skills.first { it.valid }
                     await("the actual panel displays a valid global skill") { has(skill.name) }
+                    assertFalse(has(skill.path))
                     assertNull(wb.ai.state.value.projectId)
                     assertNull(wb.state.value.project)
                     assertTrue(wb.state.value.projects.isEmpty())
                     assertEquals(0, fixture.server.requestCount)
                     capture(false, "global-skills")
+                    dismiss(R.string.ai_slash_panel_skill_title)
+
+                    val name = "检查文档"
+                    repeat(2) {
+                        assertTrue(wb.ai.saveGlobalSkill(name, "检查文档中的链接", "列出失效链接。", false, UUID.randomUUID().toString(), null))
+                    }
+                    input("/skill $name")
+                    click(R.string.ai_send)
+                    await("same-name skills have distinct short labels") {
+                        has(R.string.ai_slash_panel_skill_title) && (1..2).all {
+                            has(context.getString(R.string.ai_slash_skill_numbered, context.getString(R.string.ai_slash_skill_custom), it))
+                        }
+                    }
+                    wb.ai.globalSkills.value.skills.filter { it.name == name }.forEach { assertFalse(has(it.path)) }
                     dismiss(R.string.ai_slash_panel_skill_title)
                 }
             }
@@ -382,8 +397,14 @@ class AiSlashMenuDeviceTest {
                     assertTrue(has("fixture-model"))
                     dismiss(R.string.ai_choose_model)
 
-                    input("/skill:")
                     val skill = wb.ai.state.value.skills.first { it.valid }
+                    input("/skill")
+                    click(R.string.ai_send)
+                    await("skill sheet shows the name and description") { has(skill.name) && has(skill.description) }
+                    assertFalse(has(skill.path))
+                    capture(dark, "skill-sheet")
+                    dismiss(R.string.ai_slash_panel_skill_title)
+                    input("/skill:")
                     await("skill names are discoverable in the composer") { has("/skill:${skill.name}") }
                     capture(dark, "skills")
                     input("/foo")
@@ -392,6 +413,28 @@ class AiSlashMenuDeviceTest {
                     assertEquals("Local slash commands never call a model", 0, fixture.server.requestCount)
                     assertTrue(wb.ai.state.value.timeline.isEmpty())
 
+                    fun newFromToolbar(owner: String) {
+                        // After /new, the controller can be ready before Compose re-enables the toolbar.
+                        val title = wb.state.value.projects.single { it.id == owner }.name
+                        val label = context.getString(R.string.ai_new_conversation)
+                        await("toolbar is ready for $title") {
+                            nodes { all ->
+                                all.any { text(it) == title } && all.any { node ->
+                                    matches(node, label) && clickTarget(node)?.config?.contains(SemanticsProperties.Disabled) == false
+                                }
+                            }
+                        }
+                        val previous = wb.ai.state.value.conversationId
+                        click(R.string.ai_new_conversation)
+                        await("toolbar creates a fresh draft without switching owner") {
+                            val chat = wb.ai.state.value
+                            wb.state.value.selectedId == owner && chat.projectId == owner && chat.conversationId != previous &&
+                                !chat.permissionsLoading && !chat.restoring && chat.timeline.isEmpty() && has(R.string.ai_prompt)
+                        }
+                    }
+                    newFromToolbar(project.id)
+                    assertFalse(wb.state.value.projects.any { it.general })
+                    capture(dark, "new-workspace-chat")
                     val previousConversation = wb.ai.state.value.conversationId
                     input("/new")
                     click(R.string.ai_send)
@@ -402,7 +445,9 @@ class AiSlashMenuDeviceTest {
                             !chat.permissionsLoading && !wb.state.value.busy && chat.conversations.isEmpty()
                     }
                     assertTrue(wb.ai.listConversations(requireNotNull(wb.ai.state.value.projectId)).isEmpty())
-                    assertTrue(wb.state.value.projects.single { it.id == wb.ai.state.value.projectId }.general)
+                    val general = wb.state.value.projects.single { it.general }
+                    newFromToolbar(general.id)
+                    capture(dark, "new-general-chat")
                     assertEquals(project.id, wb.state.value.workspaces.single().id)
                     assertTrue(wb.ai.state.value.timeline.isEmpty())
                     assertEquals(0, fixture.server.requestCount)
