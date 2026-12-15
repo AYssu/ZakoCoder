@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ai_slash_help">查看命令和说明</string>
-    <string name="ai_slash_new">在当前工作区新建对话</string>
+    <string name="ai_slash_new">新建普通对话</string>
     <string name="ai_slash_sessions">浏览、切换历史对话</string>
     <string name="ai_slash_rename">修改当前对话名称</string>
     <string name="ai_slash_compact">压缩上下文，可附加需要保留的要求</string>
@@ -16,7 +16,9 @@
     <string name="ai_slash_help_hint">在输入框键入 / 搜索并选择命令，也可以直接输入命令后发送。命令由应用处理，不会作为普通消息发给模型。</string>
     <string name="ai_slash_empty">没有匹配的命令，输入 /help 查看全部命令</string>
     <string name="ai_slash_skill_empty">没有匹配的可用技能，可通过 /skill 管理技能</string>
-    <string name="ai_slash_skill_source">来源：%1$s</string>
+    <string name="ai_slash_skill_builtin">内置</string>
+    <string name="ai_slash_skill_custom">自定义</string>
+    <string name="ai_slash_skill_numbered">%1$s %2$d</string>
     <string name="ai_slash_unknown">未知命令。输入 /help 查看支持的命令。</string>
     <string name="ai_slash_compact_title">压缩当前上下文？</string>
     <string name="ai_slash_compact_message">将较早内容整理为摘要，保留完整对话记录。压缩需要向当前模型发送请求，可能产生费用。</string>

@@ -209,7 +209,15 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                     }
                 }
             }
-            WorkbenchIconButton(onClick = { workbench.newGeneralConversation(); readingPaused = false; follow = true }, enabled = !workbenchState.loading && !workbenchState.busy && !state.active && !state.restoring && !state.imagesLoading && !state.permissionsLoading && !state.permissionsSaving && !state.historyError) { WorkbenchIcon(Glyph.Add, description = stringResource(R.string.ai_new_conversation)) }
+            WorkbenchIconButton(onClick = {
+                if (state.projectId == null) workbench.newGeneralConversation() else workbench.ai.conversation()
+                readingPaused = false
+                follow = true
+            }, enabled = state.projectId == workbenchState.selectedId && !workbenchState.loading && !workbenchState.busy &&
+                !state.active && !state.restoring && !state.imagesLoading && !state.permissionsLoading &&
+                !state.permissionsSaving && !state.historyError) {
+                WorkbenchIcon(Glyph.Add, description = stringResource(R.string.ai_new_conversation))
+            }
             Box {
                 WorkbenchIconButton(onClick = { more = true }) { WorkbenchIcon(Glyph.More, description = stringResource(R.string.ai_more)) }
                 WorkbenchActionMenu(expanded = more && pageInteractive, onDismissRequest = { more = false }, items = listOf(

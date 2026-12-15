@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -211,8 +210,7 @@ private fun SlashSkillPanel(state: AiState, argument: String, onDismiss: () -> U
                         .padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SlashPanelText(skill.name)
                         SlashPanelText(skill.description, secondary = true)
-                        Text(skill.path, fontSize = 11.sp, lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        slashSkillSource(skill, state.skills)?.let { SlashPanelText(it, secondary = true) }
                     }
                 }
             }

@@ -52,9 +52,6 @@ internal fun AiSlashMenu(
         }
     }
     val commands = remember(text) { if (selectingSkill) emptyList() else AiSlashCommands.suggestions(text) }
-    val duplicateNames = remember(skills) {
-        skills.filter(AiSkill::valid).groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
-    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -71,7 +68,7 @@ internal fun AiSlashMenu(
                     SlashSuggestion(
                         token = "/skill:${skill.name}",
                         description = skill.description,
-                        source = if (skill.name in duplicateNames) stringResource(R.string.ai_slash_skill_source, skill.path) else null,
+                        source = slashSkillSource(skill, skills),
                         onClick = { if (onSkillChoose != null) onSkillChoose(skill) else onChoose(slashSkillCommand(skill.name)) },
                     )
                 }
@@ -89,6 +86,17 @@ internal fun AiSlashMenu(
 /** Names are quoted as data; execution still resolves an exact skill identity before sending. */
 internal fun slashSkillCommand(name: String): String =
     "/skill:\"${name.replace("\\", "\\\\").replace("\"", "\\\"")}\" "
+
+/** Use the full catalog so filtering the list never changes a duplicate's number. */
+@Composable
+internal fun slashSkillSource(skill: AiSkill, catalog: List<AiSkill>): String? {
+    val matches = remember(catalog, skill.name) { catalog.filter { it.valid && it.name == skill.name } }
+    if (matches.size < 2) return null
+    val source = stringResource(if (skill.builtIn) R.string.ai_slash_skill_builtin else R.string.ai_slash_skill_custom)
+    val sameSource = matches.filter { it.builtIn == skill.builtIn }
+    return if (sameSource.size == 1) source else stringResource(R.string.ai_slash_skill_numbered,
+        source, sameSource.indexOfFirst { it.path == skill.path } + 1)
+}
 
 @Composable
 private fun SlashSuggestion(token: String, description: String, source: String? = null, onClick: () -> Unit) {
