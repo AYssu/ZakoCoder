@@ -220,6 +220,13 @@ class WorkbenchThemeDeviceTest {
                         assertColor(R.string.mcp_scope, foreground.toArgb())
                         capture("mcp-about")
                         render("transport")
+                        // The parent SideEffect runs before the separate editor window is laid out.
+                        // Don't scroll the outgoing sheet or the form during that transition.
+                        ui.await("MCP editor window and transport selector are ready") {
+                            !workbench.mcp.state.value.busy && !ui.has(R.string.mcp_scope) &&
+                                ui.has(R.string.mcp_design_add_server) && ui.has(R.string.mcp_design_protocol) &&
+                                textColors(context.getString(R.string.mcp_design_protocol)).isNotEmpty()
+                        }
                         ui.click(R.string.mcp_design_protocol)
                         val transportName = context.getString(R.string.mcp_transport_sse)
                         ui.reveal(transportName)
