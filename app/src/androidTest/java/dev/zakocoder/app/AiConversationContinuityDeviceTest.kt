@@ -76,13 +76,15 @@ class AiConversationContinuityDeviceTest {
             history.beforeSave = { _, _ -> if (blockedOnce.compareAndSet(false, true)) first.hold() }
             val before = history.saves.get()
             try {
-                main { ai.recommendedSkills() }; first.waitEntered()
+                // Auto-verification belongs to this conversation; skill selection is global.
+                main { ai.setAutoVerify(true) }; first.waitEntered()
                 // This second old-session save queues behind the first; it must not capture B later.
-                main { ai.recommendedSkills(); ai.conversation(b.conversationId) }
+                main { ai.setAutoVerify(false); ai.conversation(b.conversationId) }
                 assertTrue(ai.state.value.permissionsLoading)
                 first.release.countDown()
                 ready(ai)
                 assertEquals(b.conversationId, ai.state.value.conversationId)
+                assertFalse(ai.state.value.autoVerify)
                 assertEquals("Queued stale save must be dropped", before + 1, history.saves.get())
                 assertFalse("Navigation must not touch the store during a save", history.concurrentOperation.get())
                 assertEquals(b.conversationId, withContext(Dispatchers.IO) { history.load(project).state!!.conversationId })
@@ -92,7 +94,7 @@ class AiConversationContinuityDeviceTest {
             val nextBlockedOnce = AtomicBoolean()
             history.beforeSave = { _, _ -> if (nextBlockedOnce.compareAndSet(false, true)) second.hold() }
             try {
-                main { ai.recommendedSkills() }; second.waitEntered()
+                main { ai.setAutoVerify(false) }; second.waitEntered()
                 main { ai.deleteConversation(a.conversationId) }
                 assertTrue(ai.state.value.permissionsLoading)
                 second.release.countDown()

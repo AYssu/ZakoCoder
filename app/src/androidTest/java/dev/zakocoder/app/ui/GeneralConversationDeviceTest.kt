@@ -101,7 +101,8 @@ class GeneralConversationDeviceTest {
                 await { !wb.state.value.loading && !wb.state.value.busy && !wb.ai.models.state.value.loading }
                 assertTrue(wb.state.value.workspaces.isEmpty())
                 main { wb.newGeneralConversation() }
-                await { wb.state.value.projects.any { it.general } && !wb.state.value.busy && !wb.ai.state.value.permissionsLoading && wb.ai.state.value.conversations.isNotEmpty() }
+                await { wb.state.value.projects.any { it.general && it.id == wb.ai.state.value.projectId } && !wb.state.value.busy && !wb.ai.state.value.permissionsLoading }
+                assertTrue(wb.ai.state.value.conversations.isEmpty())
                 val general = wb.state.value.projects.single { it.general }
                 assertEquals(general.id, wb.state.value.selectedId)
                 assertEquals(general.id, wb.ai.state.value.projectId)

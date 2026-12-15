@@ -142,7 +142,8 @@ class FloatingConversationDeviceTest {
             try {
                 await { !wb.state.value.loading && !wb.state.value.busy && !wb.ai.models.state.value.loading }
                 main { wb.newGeneralConversation() }
-                await { wb.ai.state.value.configured && !wb.ai.state.value.permissionsLoading && wb.ai.state.value.conversations.isNotEmpty() }
+                await { wb.ai.state.value.configured && !wb.ai.state.value.permissionsLoading && wb.state.value.projects.any { it.general && it.id == wb.ai.state.value.projectId } }
+                assertTrue(wb.ai.state.value.conversations.isEmpty())
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     scenario.onActivity { activity -> activity.setContent { Text("Overlay fixture background") } }
                     main { assertTrue(wb.floating.enable()); wb.floating.attach(host) }

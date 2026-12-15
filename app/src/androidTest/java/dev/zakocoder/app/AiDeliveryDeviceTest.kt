@@ -69,8 +69,12 @@ class AiDeliveryDeviceTest {
             assertEquals(verify, before.autoVerify)
             if (verify) assertEquals(AiVerificationStatus.Passed, aiVerification(before).tests)
             f.enqueue("Verified and finished")
-            withContext(Dispatchers.Main) { assertTrue(restored.resumeInterrupted()) }
+            withContext(Dispatchers.Main) {
+                assertTrue(restored.resumeInterrupted())
+                assertEquals(before.timeline.map { it.id }.toSet(), restored.state.value.resumedHistory)
+            }
             withTimeout(30000) { while (restored.state.value.active) delay(25) }
+            assertTrue(restored.state.value.resumedHistory.isEmpty())
             assertEquals(restored.state.value.error, AiPhase.Completed, restored.state.value.phase)
             assertEquals(expectedChecks, calls.get())
             assertEquals(1, restored.state.value.turn)

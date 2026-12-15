@@ -80,6 +80,60 @@ class McpFailureUiDeviceTest {
     @Test(timeout = 120000) fun lightImportedServerEnableAndConnectConfirmations() = reviewEnable(false)
     @Test(timeout = 120000) fun darkImportedServerEnableAndConnectConfirmations() = reviewEnable(true)
 
+    @Test(timeout = 90000) fun lateServerReplacesFailedPreflightWithoutTestingDisabledNeighbor() = runBlocking {
+        val root = File(context.cacheDir, "mcp-late-${UUID.randomUUID()}").apply { check(mkdirs()) }
+        val alias = "mcp-late-${UUID.randomUUID()}"
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controller = McpController(object : ContextWrapper(context) { override fun getNoBackupFilesDir() = root },
+            scope, keyAlias = alias, proxyProvider = { null })
+        try {
+            withTimeout(10000) { while (controller.state.value.loading || controller.state.value.busy) delay(10) }
+            val address = java.net.InetAddress.getByName("127.0.0.1")
+            val port = java.net.ServerSocket(0, 1, address).use { it.localPort }
+            val mt = McpServer(name = "MT", transport = McpTransport.StreamableHttp, url = "http://127.0.0.1:$port/mt", enabled = true)
+            val off = McpServer(name = "agg", transport = mt.transport, url = "http://127.0.0.1:$port/agg")
+            controller.save(mt).join(); controller.save(off).join()
+            controller.prepareTask("workspace"); controller.closeTask("workspace")
+            assertEquals(McpConnectionStatus.Failed, controller.state.value.connections[mt.id]?.status)
+            controller.probe("global-network", mt.id).join()
+            assertTrue(controller.state.value.error.isNotBlank())
+            MockWebServer().use { server ->
+                server.start(address, port)
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+                    """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}}"""))
+                server.enqueue(MockResponse().setResponseCode(202))
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+                    """{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}"""))
+                controller.probe("global-network", mt.id).join()
+                val result = controller.state.value
+                assertEquals("", result.error)
+                assertEquals(mt.id, result.probeServerId)
+                assertEquals(McpConnectionStatus.Ready, result.connections[mt.id]?.status)
+                assertNull(result.connections[off.id])
+                assertEquals("", controller.taskCatalog("workspace"))
+                assertEquals(3, server.requestCount)
+                repeat(3) { assertEquals("/mt", server.takeRequest().path) }
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity -> activity.setContent {
+                        WorkbenchMiuixTheme(false) { Surface(Modifier.fillMaxSize()) { McpManagementPanel(controller, null, true) } }
+                    } }
+                    await("Only the enabled service shows a successful probe") { nodes { all ->
+                        val labels = all.map(::text)
+                        labels.count { it == context.getString(R.string.mcp_tested) } == 1 &&
+                            labels.count { it == context.getString(R.string.mcp_design_tools) } == 1 &&
+                            context.getString(R.string.mcp_status_disabled) in labels && context.getString(R.string.mcp_preflight_failed) !in labels
+                    } }
+                }
+            }
+        } finally {
+            controller.closeAll().join(); scope.cancel()
+            withContext(Dispatchers.IO) {
+                root.deleteRecursively()
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null); if (containsAlias(alias)) deleteEntry(alias) }
+            }
+        }
+    }
+
     /** Enabling an imported server opens the actual production dialog before any network request. */
     private fun reviewEnable(dark: Boolean) = runBlocking {
         val root = File(context.cacheDir, "mcp-enable-ui-${UUID.randomUUID()}").apply { check(mkdirs()) }

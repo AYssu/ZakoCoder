@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.zakocoder.app.MainActivity
+import dev.zakocoder.app.ai.*
 import dev.zakocoder.app.warmDeviceActivity
 import kotlinx.coroutines.isActive
 import org.junit.Assert.*
@@ -23,6 +24,48 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 
 class ConversationEndFollowerDeviceTest {
+    @Test fun resumingWithLongToolHistoryDoesNotScrollThroughCompletedOperations() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        warmDeviceActivity()
+        val old = List(30) { i -> AiToolEvent("read-$i", "call-$i", AiTool.ReadFile, "read_file", "{}", "", "file-$i.kt",
+            status = AiToolStatus.Succeeded, turn = 1) }
+        var chat by mutableStateOf(AiState(turn = 1, events = old, timeline = old.map { AiEntry(it.id, toolId = it.id, turn = 1) }))
+        val list = AtomicReference<androidx.compose.foundation.lazy.LazyListState>()
+        val positions = CopyOnWriteArrayList<Pair<Int, Int>>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent {
+                WorkbenchMiuixTheme(false) {
+                    val scroll = rememberLazyListState()
+                    val rows = aiDisplayActivity(chat, emptySet())
+                    SideEffect { list.set(scroll) }
+                    ConversationEndFollower(scroll, "resume", true)
+                    LaunchedEffect(scroll) {
+                        snapshotFlow { scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset }.collect { positions.add(it) }
+                    }
+                    LazyColumn(Modifier.height(260.dp).fillMaxWidth(), state = scroll) {
+                        item { Spacer(Modifier.height(600.dp)) }
+                        val row = rows.entries.single()
+                        item(row.id) { AiReadActivity(rows.tools.getValue(row.id), active = chat.isLiveRow(row)) }
+                        item { Spacer(Modifier.height(36.dp)) }
+                    }
+                }
+            } }
+            val deadline = android.os.SystemClock.uptimeMillis() + 10000
+            while (list.get()?.let { it.layoutInfo.totalItemsCount == 3 && !it.canScrollForward } != true) {
+                check(android.os.SystemClock.uptimeMillis() < deadline); Thread.sleep(25)
+            }
+            instrumentation.runOnMainSync {
+                positions.clear()
+                chat = chat.copy(active = true, resumedHistory = old.mapTo(hashSetOf()) { it.id })
+            }
+            // Cover expansion and several subsequent follower frames, not just the final position.
+            Thread.sleep(550)
+            instrumentation.waitForIdleSync()
+            assertTrue("Completed tools must stay collapsed: $positions", positions.isEmpty())
+            assertFalse(list.get().canScrollForward)
+        }
+    }
+
     @Test fun wrappingLinesMoveContinuouslyAndPausedHistoryStaysPut() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         warmDeviceActivity()

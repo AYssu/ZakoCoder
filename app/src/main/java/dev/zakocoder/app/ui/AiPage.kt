@@ -148,7 +148,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
     LaunchedEffect(workbenchState.selectedId) { if (state.projectId == null) workbench.ai.select(workbenchState.selectedId) }
     val project = workbenchState.projects.singleOrNull { it.id == state.projectId }
     val preparationTexts = setOf(stringResource(R.string.ai_checkpoint_created), stringResource(R.string.ai_project_overview_loaded))
-    val displayActivity = remember(state.timeline, state.events, preparationTexts) { aiDisplayActivity(state, preparationTexts) }
+    val displayActivity = remember(state.timeline, state.events, state.active, state.resumedHistory, preparationTexts) { aiDisplayActivity(state, preparationTexts) }
     val focusRequest by workbench.ai.conversationFocus.collectAsStateWithLifecycle()
     var highlightedEntry by remember(state.projectId, state.conversationId) { mutableStateOf<String?>(null) }
     var revealedRequest by remember(state.projectId, state.conversationId) { mutableStateOf<dev.zakocoder.app.ai.AiConversationFocus?>(null) }
@@ -291,15 +291,16 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                 }
             }) { index, entry ->
                 val animateOnMount = remember(entry.id) { entryAnimations.consume(entry.id) }
+                val live = state.isLiveRow(entry)
                 Column(Modifier.fillMaxWidth().testTag("ai-message-${entry.id}").background(if (highlightedEntry == entry.id) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .35f) else androidx.compose.ui.graphics.Color.Transparent).animateItem(fadeInSpec = if (entry.toolId != null || displayActivity.tools.containsKey(entry.id) || entry.role == AiRole.Assistant) null else androidx.compose.animation.core.tween(180),
                     placementSpec = if (state.active && entry.turn == state.turn) null else androidx.compose.animation.core.tween(220), fadeOutSpec = null)) {
-                if (displayActivity.tools.containsKey(entry.id)) ProcessArrival(state.active && entry.turn == state.turn,
+                if (displayActivity.tools.containsKey(entry.id)) ProcessArrival(live,
                     toolEntrances.events[displayActivity.tools[entry.id]?.firstOrNull()?.id]) { AiReadActivity(requireNotNull(displayActivity.tools[entry.id]), displayActivity.preparation[entry.id].orEmpty(),
                     revealToolId = state.timeline.firstOrNull { it.id == revealedRequest?.entryId }?.toolId,
-                    revealRequest = revealedRequest?.requestId, highlightTool = highlightedEntry == entry.id, active = state.active && entry.turn == state.turn, entrances = toolEntrances.events) }
+                    revealRequest = revealedRequest?.requestId, highlightTool = highlightedEntry == entry.id, active = live, entrances = toolEntrances.events) }
                 else if (displayActivity.preparation.containsKey(entry.id)) AiPreparationActivity(requireNotNull(displayActivity.preparation[entry.id]))
                 else if (entry.toolId == null) Column(Modifier.fillMaxWidth()) {
-                    AiMessage(entry, state.projectId, onProjectPath = { path -> state.projectId?.let { onProjectPath(it, path) } }, onLink = { link = it }, imageLoader = workbench.ai::imageThumbnail, onReadingInteraction = { readingPaused = true; follow = false }, animateOnMount = animateOnMount, reasoningStreaming = displayActivity.reasoningStreaming(state, entry.id), responseStreaming = state.active && entry.turn == state.turn && state.timeline.lastOrNull { it.turn == state.turn && it.role == AiRole.Assistant && it.toolId == null }?.let { displayActivity.containsEntry(entry.id, it.id) } == true,
+                    AiMessage(entry, state.projectId, onProjectPath = { path -> state.projectId?.let { onProjectPath(it, path) } }, onLink = { link = it }, imageLoader = workbench.ai::imageThumbnail, onReadingInteraction = { readingPaused = true; follow = false }, animateOnMount = animateOnMount, reasoningStreaming = displayActivity.reasoningStreaming(state, entry.id), responseStreaming = live && state.timeline.lastOrNull { it.turn == state.turn && it.role == AiRole.Assistant && it.toolId == null }?.let { displayActivity.containsEntry(entry.id, it.id) } == true,
                         onReadingResume = { if (atBottom) { readingPaused = false; follow = true } },
                         onRetry = if (!state.active && state.questionContinuation == null && !state.restoring && !state.permissionsLoading && !state.permissionsSaving && !state.historyError && state.configured && state.timeline.any { it.turn == entry.turn && it.role == AiRole.User }) ({
                             retryTarget = state.timeline.first { it.turn == entry.turn && it.role == AiRole.User }; editingMessage = false
@@ -336,7 +337,7 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                                 messageActionError = null
                                 if (projectId != null && !workbench.ai.resumeQuestion(projectId, state.conversationId, question.id)) messageActionError = R.string.ai_command_unavailable
                             }) else null)
-                    } else ProcessArrival(state.active && entry.turn == state.turn, toolEntrances.events[event.id]) {
+                    } else ProcessArrival(live, toolEntrances.events[event.id]) {
                         AiToolCard(event, terminal?.number, onTerminal = { terminal?.let { onTerminal(it.id) } },
                             revealRequest = revealedRequest?.takeIf { it.entryId == entry.id }?.requestId, highlighted = highlightedEntry == entry.id)
                     }
