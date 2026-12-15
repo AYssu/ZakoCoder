@@ -33,6 +33,8 @@ data class AiState(val fileAttachments: List<AiFileAttachment> = emptyList(), va
     val questions: List<AiUserQuestion> = emptyList(), val questionContinuation: AiQuestionContinuation? = null,
     /** Transient streaming ownership; history never reopens an ended reasoning section. */
     val reasoningEntryId: String? = null, val retryNotice: String = "",
+    /** Rows already displayed when resuming this turn are history, not new stream arrivals. */
+    val resumedHistory: Set<String> = emptySet(),
     val contextSummary: String = "", val contextCompactions: Int = 0, val contextChars: Int = 0,
     val estimatedContextTokens: Long = 0, val contextWindowTokens: Int = AiModelContextWindows.DEFAULT_TOKENS,
     val contextEstimateApproximate: Boolean = true, val contextOutputReserveTokens: Int = 8192,
@@ -471,7 +473,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                     val state = restored.state
                     val next = if (state == null) {
                         val fresh = AiState(enabledSkills = dev.zakocoder.app.settings.OnboardingRepository(context).defaultSkills(), skillsInitialized = true)
-                        AiHistoryStore.Loaded(fresh, history.save(project, fresh))
+                        AiHistoryStore.Loaded(fresh, restored.conversations)
                     } else {
                         history.select(project, state.conversationId)
                         restored
@@ -605,7 +607,8 @@ class AiController(private val context: Context, root: (String) -> File, private
                     // Once disk commit starts, publish its result even if the document picker/page is dismissed.
                     withContext(NonCancellable) {
                         val loaded = withContext(Dispatchers.IO) {
-                            val originals = history.save(projectId, current)
+                            val savedOwner = current.conversations.any { it.id == current.conversationId }
+                            val originals = if (savedOwner) history.save(projectId, current) else history.listConversations(projectId)
                             require(originals.size < 20)
                             val titled = imported.copy(conversations = originals + AiConversation(imported.conversationId,
                                 document.title, System.currentTimeMillis(), imported.turn))
@@ -615,7 +618,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                                 // Only the newly allocated record may be removed; existing transcripts are untouched.
                                 try { history.delete(projectId, imported.conversationId) }
                                 catch (cleanup: Exception) { error.addSuppressed(cleanup) }
-                                try { history.select(projectId, current.conversationId) }
+                                try { if (savedOwner) history.select(projectId, current.conversationId) }
                                 catch (cleanup: Exception) { error.addSuppressed(cleanup) }
                                 throw error
                             }
@@ -698,7 +701,8 @@ class AiController(private val context: Context, root: (String) -> File, private
                 val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
                     if (id == null) {
                         val fresh = AiState(enabledSkills = dev.zakocoder.app.settings.OnboardingRepository(context).defaultSkills(), skillsInitialized = true)
-                        AiHistoryStore.Loaded(fresh, history.save(project, fresh))
+                        // A new editor needs its own draft identity, not a permanent sidebar row.
+                        AiHistoryStore.Loaded(fresh, current.conversations)
                     } else {
                         val selected = history.load(project, id)
                         require(selected.state?.conversationId == id)
@@ -728,7 +732,7 @@ class AiController(private val context: Context, root: (String) -> File, private
         mutable.update { it.copy(permissionsLoading = true) }
         return try {
             val loaded = historyMutex.withLock { withContext(Dispatchers.IO) {
-                history.save(project, current)
+                if (current.conversations.any { it.id == current.conversationId }) history.save(project, current)
                 val source = if (conversation == current.conversationId) current else history.load(project, conversation).state
                 require(source?.conversationId == conversation)
                 val fork = source.forkBeforeTurn(turn)
@@ -770,7 +774,12 @@ class AiController(private val context: Context, root: (String) -> File, private
                     require(history.listConversations(project).any { it.id == id })
                     memoryRuntime.forget(id)
                     history.delete(project, id)
-                    if (current.projectId == project) history.load(project, current.conversationId.takeUnless { it == id }) else null
+                    when {
+                        current.projectId != project -> null
+                        current.conversations.none { it.id == current.conversationId } ->
+                            AiHistoryStore.Loaded(current, history.listConversations(project))
+                        else -> history.load(project, current.conversationId.takeUnless { it == id })
+                    }
                 } }
                 if (sessionGeneration == generation && mutable.value.projectId == current.projectId) {
                     if (loaded != null) restore(loaded, current.policy)
@@ -1500,6 +1509,7 @@ class AiController(private val context: Context, root: (String) -> File, private
             globalSkillMutable.value.active || resume.project != project || resume.conversation != state.conversationId || resume.turn != state.turn) return false
         sessionGeneration++; epoch++; grants.clear(); toolGrants.clear(); liveQueue.clear(); screenTaskOwner = null
         mutable.update { it.copy(active = true, interrupted = false, planningMode = state.planningMode || resume.readOnly, checkpointId = null,
+            resumedHistory = state.timeline.filter { row -> row.turn == state.turn }.mapTo(hashSetOf()) { row -> row.id },
             phase = AiPhase.Requesting, error = "", taskPrompt = resume.userRequest, retryNotice = "", failureKind = null,
             taskDiagnostic = "", turnTimings = it.turnTimings.map { timing -> if (timing.turn == state.turn) timing.copy(finished = null) else timing }) }
         activityChanged()
@@ -1722,7 +1732,7 @@ class AiController(private val context: Context, root: (String) -> File, private
                     }
                     screenTaskOwner = null
                     memory.finishTask(memoryTask)
-                    mutable.update { it.copy(active = false, retryNotice = "") }; grants.clear(); toolGrants.clear(); activityChanged()
+                    mutable.update { it.copy(active = false, retryNotice = "", resumedHistory = emptySet()) }; grants.clear(); toolGrants.clear(); activityChanged()
                     val ended = mutable.value
                     diagnostics.record(DiagnosticEvent(DiagnosticStage.Task, when (ended.phase) {
                         AiPhase.Completed -> DiagnosticOutcome.Succeeded

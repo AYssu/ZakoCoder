@@ -35,6 +35,8 @@ internal fun AiDisplayActivity.reasoningStreaming(state: AiState, entryId: Strin
 internal fun AiDisplayActivity.containsEntry(rowId: String, entryId: String): Boolean =
     rowId == entryId || reasoning[rowId].orEmpty().any { it.id == entryId }
 
+internal fun AiState.isLiveRow(entry: AiEntry) = active && entry.turn == turn && entry.id !in resumedHistory
+
 /** A model reply followed by tools is progress, even when that reply contains body text. */
 internal fun AiDisplayActivity.finalAnswers(): Map<Int, AiEntry> = entries
     .filter { it.toolId != null || tools.containsKey(it.id) || it.role == AiRole.Assistant &&
@@ -57,6 +59,8 @@ internal fun AiDisplayActivity.focusRow(state: AiState, entryId: String): String
 
 /** Fold consecutive completed tools and known preparation notices; active work and decisions stay explicit. */
 internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): AiDisplayActivity {
+    fun sameGroup(a: AiEntry, b: AiEntry) = a.turn == b.turn &&
+        (a.id in state.resumedHistory) == (b.id in state.resumedHistory)
     val events = state.events.associateBy { it.id }
     // A tool-only response creates an empty assistant transport entry. It has no visible
     // content and must not split the adjacent operations into separate rows.
@@ -76,7 +80,7 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
             // but reasoning after that body belongs to a new section.
             while (parts.last().text.isEmpty() && next < visibleTimeline.size) {
                 val candidate = visibleTimeline[next]
-                if (candidate.turn != first.turn || !hasReasoning(candidate)) break
+                if (!sameGroup(first, candidate) || !hasReasoning(candidate)) break
                 parts += candidate
                 next++
             }
@@ -95,7 +99,7 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
     var index = 0
     fun completedTool(entry: AiEntry): AiToolEvent? = events[entry.toolId]?.takeIf {
         it.turn == entry.turn && (it.status == AiToolStatus.Succeeded ||
-            (state.active && entry.turn == state.turn && it.status in setOf(AiToolStatus.Queued, AiToolStatus.Running))) &&
+            (state.isLiveRow(entry) && it.status in setOf(AiToolStatus.Queued, AiToolStatus.Running))) &&
             it.tool != null && it.tool != AiTool.AskUser && entry.text.isEmpty() &&
             entry.reasoning.isEmpty() && !entry.reasoningTruncated
     }
@@ -103,7 +107,7 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
     // frame made an alternating assistant/tool history quadratic in the number of rows.
     fun consecutive(start: Int, match: (AiEntry) -> Boolean): List<AiEntry> {
         var end = start
-        while (end < timeline.size && match(timeline[end])) end++
+        while (end < timeline.size && sameGroup(timeline[start], timeline[end]) && match(timeline[end])) end++
         return timeline.subList(start, end)
     }
     while (index < timeline.size) {
@@ -115,7 +119,7 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
             }
             notices[first.id] = run
             index += run.size
-            val completed = consecutive(index) { it.turn == first.turn && completedTool(it) != null }
+            val completed = consecutive(index) { sameGroup(first, it) && completedTool(it) != null }
             if (completed.isNotEmpty()) {
                 groups[first.id] = completed.map { requireNotNull(completedTool(it)) }
                 index += completed.size
@@ -134,7 +138,7 @@ internal fun aiDisplayActivity(state: AiState, preparationTexts: Set<String>): A
         if (groups.containsKey(preparation.id)) return@forEachIndexed
         for (nextIndex in position + 1 until entries.size) {
             val next = entries[nextIndex]
-            if (next.turn != preparation.turn) break
+            if (!sameGroup(next, preparation)) break
             if (groups.containsKey(next.id)) {
                 notices[next.id] = details + notices[next.id].orEmpty()
                 foldedPreparation += preparation.id

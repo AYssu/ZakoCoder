@@ -9,6 +9,19 @@ class AiConversationActivityTest {
         AiToolEvent(id, id, tool, tool.wire, "{}", "", "$id.kt", status = status, turn = turn)
     private fun entry(id: String, turn: Int = 1) = AiEntry(id, toolId = id, turn = turn)
 
+    @Test fun resumeLeavesHistoryCollapsedAndSeparatesTheFirstNewToolInTheSameTurn() {
+        val old = List(40) { "read-$it" }
+        val ids = old + "next"
+        val state = AiState(active = true, turn = 1, resumedHistory = old.toSet(),
+            timeline = ids.map { entry(it) }, events = ids.map { event(it) })
+        val rows = aiDisplayActivity(state, emptySet())
+        assertEquals(old, rows.tools.getValue(old.first()).map { it.id })
+        assertEquals(listOf(false, true), rows.entries.map { state.isLiveRow(it) })
+        assertEquals("next", rows.focusRow(state, "next"))
+        val done = aiDisplayActivity(state.copy(active = false, resumedHistory = emptySet()), emptySet())
+        assertEquals(ids, done.tools.values.single().map { it.id })
+    }
+
     @Test fun onlyConsecutiveSuccessfulToolsFoldAndKeepOriginalEvents() {
         val reads = listOf(event("read"), event("search", tool = AiTool.SearchFiles))
         val failed = event("failure", status = AiToolStatus.Failed)

@@ -50,11 +50,7 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
     var confirmation by remember { mutableStateOf<Pair<McpServer, Boolean>?>(null) }
     var deleting by remember { mutableStateOf<McpServer?>(null) }
     var viewing by remember { mutableStateOf<String?>(null) }
-    var connecting by remember { mutableStateOf<String?>(null) }
-    var failedServer by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { failedServer = null; viewing = null; confirmation = null }
-    val canEdit = editable && !state.loading && !state.busy && connecting == null
+    val canEdit = editable && !state.loading && !state.busy
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.mcp_configured, state.servers.size), style = MaterialTheme.typography.titleSmall,
@@ -91,8 +87,9 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
                 }
             }
             items(state.servers, key = { it.id }) { server ->
-                val tested = state.probeProjectId == "global-network" && state.probeServerId == server.id && state.probeResult.isNotEmpty()
-                val connection = state.connections[server.id]
+                val connection = state.connections[server.id]?.takeIf { server.enabled }
+                val tested = connection?.manual == true && connection.status == McpConnectionStatus.Ready
+                val hasCatalog = tested && state.probeProjectId == "global-network" && state.probeServerId == server.id && state.probeResult.isNotEmpty()
                 McpDesignCard {
                     val switchDescription = stringResource(R.string.mcp_switch, server.name)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -112,27 +109,26 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val status = when {
                         !server.enabled -> R.string.mcp_status_disabled
-                        connecting == server.id -> R.string.mcp_connecting
                         connection?.status == McpConnectionStatus.Checking -> R.string.mcp_connecting
+                        connection?.status == McpConnectionStatus.Failed && connection.manual -> R.string.mcp_connection_failed
                         connection?.status == McpConnectionStatus.Failed -> R.string.mcp_preflight_failed
-                        failedServer == server.id -> R.string.mcp_connection_failed
                         tested -> R.string.mcp_tested
                         connection?.status == McpConnectionStatus.Ready -> R.string.mcp_preflight_ready
                         else -> R.string.mcp_enabled
                     }
                     val statusColor = when {
-                        failedServer == server.id || connection?.status == McpConnectionStatus.Failed -> MaterialTheme.colorScheme.error
+                        connection?.status == McpConnectionStatus.Failed -> MaterialTheme.colorScheme.error
                         server.enabled -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (server.enabled && (connecting == server.id || connection?.status == McpConnectionStatus.Checking)) {
+                        if (connection?.status == McpConnectionStatus.Checking) {
                             WorkbenchCircularProgressIndicator(size = 12.dp, strokeWidth = 1.5.dp, color = statusColor)
                         } else Box(Modifier.size(6.dp).background(statusColor, CircleShape))
                         Text(stringResource(status), style = MaterialTheme.typography.bodySmall, color = statusColor)
                     }
-                    if (connection?.status == McpConnectionStatus.Failed && connection.detail.isNotBlank()) {
+                    if (connection?.status == McpConnectionStatus.Failed && connection.detail.isNotBlank() && connection.detail != state.error) {
                         Text(connection.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -140,7 +136,7 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                             Text(stringResource(R.string.mcp_connect))
                         }
-                        if (tested) WorkbenchTextButton(onClick = { viewing = server.id }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        if (hasCatalog) WorkbenchTextButton(onClick = { viewing = server.id }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 4.dp)) { Text(stringResource(R.string.mcp_design_tools)) }
                         WorkbenchIconButton(onClick = { editing = server }, enabled = canEdit, modifier = Modifier.size(48.dp)) {
                             WorkbenchIcon(Glyph.Settings, description = stringResource(R.string.mcp_edit), modifier = Modifier.size(20.dp))
@@ -178,14 +174,7 @@ internal fun McpManagementPanel(controller: McpController, @Suppress("UNUSED_PAR
             } },
             confirmButton = { WorkbenchDialogButton(onClick = {
                 confirmation = null
-                if (probe) scope.launch {
-                    connecting = server.id
-                    failedServer = null
-                    try {
-                        controller.probe("global-network", server.id).join()
-                        if (controller.state.value.error.isNotEmpty()) failedServer = server.id
-                    } finally { connecting = null }
-                } else controller.setEnabled(server.id, true)
+                if (probe) controller.probe("global-network", server.id) else controller.setEnabled(server.id, true)
             }, enabled = canEdit) { Text(stringResource(R.string.mcp_confirm)) } },
             dismissButton = { WorkbenchDialogButton(onClick = { confirmation = null }) { Text(stringResource(R.string.mcp_cancel)) } })
     }

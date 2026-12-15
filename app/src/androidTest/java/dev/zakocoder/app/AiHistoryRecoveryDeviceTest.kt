@@ -142,10 +142,10 @@ class AiHistoryRecoveryDeviceTest {
                 await { !ai.state.value.permissionsLoading && !ai.state.value.historyError }
                 assertNotEquals(bad.conversationId, ai.state.value.conversationId)
                 assertTrue(ai.state.value.timeline.isEmpty())
-                assertEquals(1, ai.state.value.conversations.size)
+                assertTrue(ai.state.value.conversations.isEmpty())
                 withContext(Dispatchers.IO) {
                     assertEquals("keep checkpoint", checkpoint.readText())
-                    assertEquals(ai.state.value.conversationId, fixture.history.load("project").state!!.conversationId)
+                    assertNull(fixture.history.load("project").state)
                 }
                 assertEquals(0, fixture.server.requestCount)
             } finally { main { ai.stop() } }

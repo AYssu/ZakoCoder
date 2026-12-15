@@ -23,7 +23,7 @@ data class McpState(
 )
 
 enum class McpConnectionStatus { Checking, Ready, Failed }
-data class McpConnection(val status: McpConnectionStatus, val detail: String = "")
+data class McpConnection(val status: McpConnectionStatus, val detail: String = "", val manual: Boolean = false)
 
 enum class McpProblem { InvalidConfig, Storage, Disabled, Unavailable, Protocol, Limit, Timeout, Closed }
 class McpException(val problem: McpProblem, val reason: McpFailureReason? = null, val httpStatus: Int? = null) :

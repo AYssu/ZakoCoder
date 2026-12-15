@@ -67,11 +67,26 @@ open class AiHistoryStore(private val directory: File) {
             val name = file.name.removeSuffix(".bak")
             if (name != "selected.json" && name.endsWith(".json")) File(file.parentFile, name) else null
         }.distinctBy { it.name }
-        require(files.size <= 20)
-        return files.map { file -> checkedRecord(file) {
+        // Older versions wrote up to 20 empty placeholders. Leave the files untouched,
+        // but don't let them take up the 20 slots reserved for actual conversations.
+        require(files.size <= 40)
+        return files.mapNotNull { file -> checkedRecord(file) {
             session(file.nameWithoutExtension)
-            file to read(file).also { require(it.getString("id") == file.nameWithoutExtension) }
-        } }
+            val item = read(file).also { require(it.getString("id") == file.nameWithoutExtension) }
+            if (item.isLegacyPlaceholder()) null else file to item
+        } }.also { require(it.size <= 20) }
+    }
+
+    private fun JSONObject.isLegacyPlaceholder(): Boolean {
+        if (has("retainedDraft") || optInt("turn", -1) != 0 || optString("title").isNotBlank() ||
+            optJSONArray("timeline")?.length() != 0 || !optBoolean("skillsInitialized")) return false
+        // Validate before hiding: broken records must still reach the recovery flow.
+        val draft = decode(this)
+        return draft.phase == AiPhase.Idle && !draft.interrupted && draft.fileAttachments.isEmpty() &&
+            draft.contextTurns.isEmpty() && draft.contextSummary.isBlank() && draft.events.isEmpty() &&
+            draft.otherReplies.isEmpty() && draft.questions.isEmpty() && draft.queuedMessages.isEmpty() &&
+            draft.recoveryNotes.isEmpty() && draft.requests.isEmpty() && draft.checkpointId == null &&
+            !draft.planningMode && !draft.autoVerify && draft.automaticDelegation && draft.agentRoutes.isEmpty()
     }
     private fun summaries(records: List<Pair<File, JSONObject>>) = records.map { (_, item) ->
         checkedRecord(File(session(item.getString("id")))) {
@@ -323,6 +338,8 @@ open class AiHistoryStore(private val directory: File) {
         val records = metadata[projectId] ?: summaries(records(projectId))
         require(records.size < 20 || records.any { it.id == state.conversationId })
         val json = encode(state).put("ownerProjectId", projectId)
+        // New zero-turn saves are deliberate (e.g. a named draft, preferences, or explicit fork).
+        if (state.turn == 0) json.put("retainedDraft", true)
         write(File(project(projectId), session(state.conversationId)), json)
         write(File(project(projectId), "selected.json"), JSONObject().put("schemaVersion", 1).put("id", state.conversationId))
         return (records.filterNot { it.id == state.conversationId } + AiConversation(state.conversationId, json.getString("title"), json.getLong("updated"), state.turn))

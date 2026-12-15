@@ -150,7 +150,17 @@ class McpController(
             if (!canModify()) throw McpException(McpProblem.Unavailable)
             checkIdentity(projectId, owner, expected)
             val server = readyServer(id)
+            // A manual check supersedes only this server's last preflight. Task permissions
+            // and the catalog of an already running task remain owned by taskConnections.
+            fun publish(connection: McpConnection?, result: String = "") = synchronized(monitor) {
+                if ((epochs[projectId] ?: 0) == owner && revision == expected) mutable.update { state ->
+                    state.copy(connections = if (connection == null) state.connections - id else state.connections + (id to connection),
+                        probeServerId = if (result.isEmpty()) "" else id, probeProjectId = if (result.isEmpty()) "" else projectId,
+                        probeResult = result, error = "")
+                }
+            }
             val session = session(projectId, server, owner, expected)
+            publish(McpConnection(McpConnectionStatus.Checking, manual = true))
             try {
                 val result = diagnosed(DiagnosticStage.McpInitialize) { session.probe() }
                 val capabilities = result.getJSONObject("capabilities")
@@ -168,7 +178,13 @@ class McpController(
                 result.put("tools", shown).put("untrusted", true)
                 if (tools.optBoolean("truncated")) result.put("truncated", true)
                 checkIdentity(projectId, owner, expected)
-                mutable.update { it.copy(probeServerId = id, probeProjectId = projectId, probeResult = (redactJson(result) as JSONObject).toString(), error = "") }
+                publish(McpConnection(McpConnectionStatus.Ready, manual = true), (redactJson(result) as JSONObject).toString())
+            } catch (cancelled: CancellationException) {
+                publish(null)
+                throw cancelled
+            } catch (failure: Exception) {
+                publish(McpConnection(McpConnectionStatus.Failed, McpDiagnostics.message(context, failure), manual = true))
+                throw failure
             } finally { discard(projectId, id, session) }
         }
     }
