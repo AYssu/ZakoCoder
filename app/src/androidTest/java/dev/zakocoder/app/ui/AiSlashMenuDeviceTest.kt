@@ -414,6 +414,16 @@ class AiSlashMenuDeviceTest {
                     assertTrue(wb.ai.state.value.timeline.isEmpty())
 
                     fun newFromToolbar(owner: String) {
+                        // After /new, the controller can be ready before Compose re-enables the toolbar.
+                        val title = wb.state.value.projects.single { it.id == owner }.name
+                        val label = context.getString(R.string.ai_new_conversation)
+                        await("toolbar is ready for $title") {
+                            nodes { all ->
+                                all.any { text(it) == title } && all.any { node ->
+                                    matches(node, label) && clickTarget(node)?.config?.contains(SemanticsProperties.Disabled) == false
+                                }
+                            }
+                        }
                         val previous = wb.ai.state.value.conversationId
                         click(R.string.ai_new_conversation)
                         await("toolbar creates a fresh draft without switching owner") {
