@@ -129,10 +129,19 @@ class EditorUpdatePolishDeviceTest {
         lateinit var controller: EditorController
         var initialized = false
         val density = context.resources.displayMetrics.density
-        fun setField(label: Int, value: String) = nodes { all ->
-            val field = all.single { context.getString(label) in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
-                it.config.contains(SemanticsActions.SetText) }
-            assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString(value)))
+        fun setField(label: Int, value: String) {
+            val description = context.getString(label)
+            // The search bar can be mounted a frame before its editable semantics.
+            await("Editable field ready: $description") {
+                nodes { all ->
+                    val fields = all.filter { description in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
+                        it.config.contains(SemanticsActions.SetText) }
+                    if (fields.isEmpty()) return@nodes false
+                    val setText = fields.single().config[SemanticsActions.SetText].action ?: return@nodes false
+                    assertTrue(setText(androidx.compose.ui.text.AnnotatedString(value)))
+                    true
+                }
+            }
         }
         fun taggedHeight(tag: String) = nodes { all ->
             all.single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }.boundsInWindow.height / density
