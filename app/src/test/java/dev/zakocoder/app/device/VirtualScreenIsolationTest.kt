@@ -5,6 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VirtualScreenIsolationTest {
+    @Test fun retryOnlyTransientWindowReadsAndCaptureFrames() {
+        assertTrue(virtualFramePending("virtual_display_unknown_window", capture = false))
+        assertTrue(virtualFramePending("virtual_display_window_not_ready", capture = true))
+        assertTrue(virtualFramePending("virtual_display_frame_changed", capture = true))
+        assertFalse(virtualFramePending("virtual_display_frame_changed", capture = false))
+        for (code in listOf("virtual_display_foreign_or_sensitive_window", "virtual_display_sensitive_frame",
+            "virtual_display_permission_revoked", "virtual_display_removed", null)) {
+            assertFalse(virtualFramePending(code, capture = false))
+            assertFalse(virtualFramePending(code, capture = true))
+        }
+    }
+
     @Test fun captureRequiresKnownNonSecureFlagsOnTheSelectedDisplay() {
         val physical = window(0, "2000")
         assertTrue(virtualDisplayCaptureAllowed(physical + window(7, "81810100"), 7))

@@ -104,6 +104,10 @@ class FloatingConversationDeviceTest {
                 main { assertTrue(wb.setFloatingConversation(true)) }
                 await { wb.state.value.backgroundServiceRunning }
                 ui.await("Service-owned overlay") { overlayHas(context.getString(R.string.floating_title)) }
+                main { assertTrue(wb.setFloatingConversation(true, expanded = true)) }
+                ui.await("Quick entry opens the existing overlay") { overlayHas(context.getString(R.string.floating_collapse)) }
+                tap(context.getString(R.string.floating_collapse))
+                await { !wb.floating.state.value.expanded }
                 shell("input keyevent 3")
                 delay(500)
                 assertTrue(wb.state.value.backgroundServiceRunning)

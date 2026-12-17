@@ -122,7 +122,7 @@ private fun SettingsDivider() { HorizontalDivider(Modifier.padding(start = 60.dp
 internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels: () -> Unit, onExtensions: () -> Unit = {}, onUpdates: () -> Unit = {}, onProxy: () -> Unit = {}, onSetup: () -> Unit = {}, onMemory: () -> Unit = {}, onBrowser: () -> Unit = {}) {
     val context = LocalContext.current
     val floating by workbench.floating.state.collectAsStateWithLifecycle()
-    val overlayPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { workbench.setFloatingConversation(true) }
+    val enableFloating = rememberEnableFloatingConversation(workbench)
     val installedVersion = installedAppVersion()
     val ai by workbench.ai.state.collectAsStateWithLifecycle()
     val models by workbench.ai.models.state.collectAsStateWithLifecycle()
@@ -236,10 +236,7 @@ internal fun SettingsPage(workbench: Workbench, state: WorkbenchState, onModels:
             SettingsRow(stringResource(R.string.floating_title), stringResource(if (floating.failed) R.string.floating_failed else if (floating.enabled) R.string.floating_enabled else R.string.floating_disabled),
                 glyph = Glyph.Ai, onClick = {
                     if (floating.enabled) workbench.setFloatingConversation(false)
-                    else if (workbench.floating.allowed()) workbench.setFloatingConversation(true)
-                    else try {
-                        overlayPermission.launch(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()))
-                    } catch (_: android.content.ActivityNotFoundException) { workbench.setFloatingConversation(true) }
+                    else enableFloating()
                 })
             SettingsDivider()
             SettingsRow(stringResource(R.string.crash_reports_title), stringResource(R.string.crash_reports_hint), glyph = Glyph.Info,
@@ -347,4 +344,24 @@ internal fun RunningNotificationStatus.label(): Int = when (this) {
     RunningNotificationStatus.ChannelBlocked -> R.string.notification_channel_blocked
     RunningNotificationStatus.Available -> R.string.notifications_granted
     RunningNotificationStatus.Unknown -> R.string.notification_status_unknown
+}
+
+/** Both entries use the same permission flow; the chat shortcut opens directly into its panel. */
+@Composable
+internal fun rememberEnableFloatingConversation(workbench: Workbench, expanded: Boolean = false): () -> Unit {
+    val context = LocalContext.current
+    fun start() {
+        if (!workbench.setFloatingConversation(true, expanded)) {
+            android.widget.Toast.makeText(context, R.string.floating_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { start() }
+    return {
+        if (workbench.floating.allowed()) start()
+        else try {
+            permission.launch(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                "package:${context.packageName}".toUri()))
+        } catch (_: android.content.ActivityNotFoundException) { start() }
+        catch (_: SecurityException) { start() }
+    }
 }

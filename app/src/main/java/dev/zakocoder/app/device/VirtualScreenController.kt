@@ -115,14 +115,18 @@ class VirtualScreenController(context: Context, private val access: DeviceAccess
             try {
                 service.execute(packageName, JSONObject().put("action", "observe").toString())
                 return@operation
-            } catch (error: Exception) { last = error }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (!service.asBinder().isBinderAlive || error.message == "virtual_display_removed") throw error
+                last = error
+            }
             delay(200)
         }
         throw ScreenTestException("virtual_display_launch_not_verified", last)
     }
 
     /** A private PNG for the visible preview, never an implicit model screenshot permission. */
-    suspend fun capture(): ByteArray = operation { service, requested -> readCapture(service, requested) }
+    suspend fun capture(): ByteArray = operation(preview = true) { service, requested -> readCapture(service, requested) }
 
     override suspend fun execute(packageName: String, args: JSONObject): ScreenTestResult {
         if (args.optString("action") == "list_apps") {
@@ -138,7 +142,7 @@ class VirtualScreenController(context: Context, private val access: DeviceAccess
         if (args.optString("action") == "launch") {
             val target = args.optString("package", packageName).ifBlank { args.optString("package_name") }
             require(target.isNotBlank())
-            if (!state.value.active) start()
+            check(state.value.active) { "virtual_display_not_started" }
             launch(target)
             return ScreenTestResult(JSONObject().put("launched", target).put("display_id", state.value.displayId).put("verified", true).toString(), packageName = target)
         }
@@ -178,7 +182,7 @@ class VirtualScreenController(context: Context, private val access: DeviceAccess
     /** Display disappearance precedes automation disconnect; owners must await both on disposal. */
     internal suspend fun awaitStopped() { disconnectJob?.join() }
 
-    private suspend fun <T> operation(block: suspend (IVirtualScreen, Long) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> operation(preview: Boolean = false, block: suspend (IVirtualScreen, Long) -> T): T = withContext(Dispatchers.IO) {
         operations.withLock {
             val requested = epoch.get()
             val service = synchronized(stateLock) {
@@ -191,9 +195,17 @@ class VirtualScreenController(context: Context, private val access: DeviceAccess
                 val result = block(service, requested)
                 checkCurrent(requested)
                 result
-            } catch (cancelled: CancellationException) { stop(); throw cancelled }
-            catch (error: Exception) {
-                synchronized(stateLock) { if (requested == epoch.get()) mutableState.value = mutableState.value.copy(error = failure(error)) }
+            } catch (cancelled: CancellationException) {
+                // Leaving the preview cancels its read, not the independently owned device task.
+                if (!preview) synchronized(stateLock) { if (requested == epoch.get()) stop() }
+                throw cancelled
+            } catch (error: Exception) {
+                synchronized(stateLock) {
+                    if (requested == epoch.get()) {
+                        if (!service.asBinder().isBinderAlive || error.message == "virtual_display_removed") stop()
+                        mutableState.value = mutableState.value.copy(error = failure(error))
+                    }
+                }
                 throw ScreenTestException(failure(error), error)
             } finally {
                 synchronized(stateLock) { if (requested == epoch.get()) mutableState.value = mutableState.value.copy(busy = false) }

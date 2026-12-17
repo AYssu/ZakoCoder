@@ -529,12 +529,12 @@
     <string name="ai_file_read_required">现有文件尚无成功读取的基线。请先 read_file 阅读目标文件，再根据实际内容修改；不要直接覆盖。</string>
     <string name="ai_file_editor_open">文件在编辑器中打开，本次写入未执行。请让用户审阅并保存或保留草稿后关闭页签；不要改用命令绕过编辑保护。</string>
     <string name="ai_file_conflict">磁盘文件已偏离读取基线，本次写入未执行。请重新 read_file 阅读最新内容，保留其他修改，重新生成变更并按权限审批。</string>
-    <string name="ai_file_limit">内容超出文件工具限制：整份 UTF-8 文件 1 MiB、20,000 行、每行 20,000 字符。分段读取不能绕过整文件限制；write_file 是整份替换，不得通过删减其他正文规避。确需处理更大文件时，请说明原因并按原权限请求批准现有 Ubuntu 命令，不得声称已写入。</string>
-    <string name="ai_file_unsupported">文件工具仅支持有效 UTF-8 文本，不能含 NUL 或无效字符。请确认文件格式，不要损坏或覆盖二进制文件。</string>
+    <string name="ai_file_limit">编辑限 UTF-8 文件 1 MiB、20,000 行、每行 20,000 字符；只读分页和单文件搜索最多 128 MiB。不得删减正文规避写入限制。工作区大文件请按原权限继续尝试 Ubuntu 命令，优先用可用的 Python 流式处理，否则用 rg、grep 或其他 Shell 工具。</string>
+    <string name="ai_file_unsupported">文件工具仅支持有效 UTF-8 文本，不能含 NUL 或无效字符。不要覆盖原件。工作区内请按原权限继续确认格式，优先尝试可用的 Python 解析，否则用合适的 rg、grep 或 Shell 工具；不得绕过拒绝或访问受保护路径。</string>
     <string name="ai_file_unavailable">目标文件不存在、类型不符或无法安全读取。请在读取权限允许时确认目录和文件状态，再选择下一步；不要假定为空文件。</string>
     <string name="ai_file_parent_missing">父目录不存在或不是目录，本次文件创建未执行。请确认目录结构，按权限逐级创建所需目录后再写入。</string>
     <string name="ai_file_target_exists">目标已存在，本次创建未执行。请确认目标类型；现有文件须先读取再修改，不要删除或覆盖已有内容来重试。</string>
-    <string name="ai_file_invalid_range">读取范围不合法，本次读取未建立新基线。offset 必须在文件字符范围内，limit 为 1–64,000；一基 start_line/end_line 不能与 offset/limit 混用，end_line 不得小于 start_line，单次最多 1,000 行。请修正范围再读取。</string>
+    <string name="ai_file_invalid_range">读取范围不合法，本次读取未建立新基线。offset 必须在文件字符范围内，limit 为 1–64,000；一基 start_line/end_line 不能与 offset/limit 混用，end_line 不得小于 start_line，单次最多 1,000 行。超过编辑限制的文件可按 next_offset 继续分页，或按文件路径搜索。</string>
     <string name="ai_token_input">输入 Token</string>
     <string name="ai_token_output">输出 Token</string>
     <string name="ai_token_cached">缓存 Token</string>

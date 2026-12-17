@@ -64,7 +64,9 @@ private fun rememberWorkbenchBackMotionState(enabled: Boolean, dialogWindow: Boo
                     // A save starting mid-gesture must reverse the exit before the page disappears.
                     launch {
                         val animation = requireNotNull(coroutineContext[Job])
-                        exit.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) {
+                        // Finish a long swipe sooner; a button press still traverses the whole page.
+                        val duration = (230 - 110 * progress.value.coerceIn(0f, 1f)).toInt()
+                        exit.animateTo(1f, tween(duration, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) {
                             if (!canAnimateExit) animation.cancel()
                         }
                     }.join()
@@ -79,6 +81,8 @@ private fun rememberWorkbenchBackMotionState(enabled: Boolean, dialogWindow: Boo
                         if (exit.value > 0f) launch { exit.animateTo(0f, tween(160, easing = FastOutSlowInEasing)) }
                         if (progress.value > 0f) progress.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
                     }
+                    // Commit the restored layer before a confirmation overlays it.
+                    withFrameNanos { }
                     exiting.value = false
                 }
                 view.withWorkbenchClickFeedback { close() }
@@ -149,12 +153,12 @@ private fun rememberWorkbenchBackMotionState(enabled: Boolean, dialogWindow: Boo
         // Reveal meaningful parent content, rather than only its empty outer padding.
         val dragged = .72f * amount
         translationX = size.width * (dragged + (1.02f - dragged) * finishing) * if (fromRight) -1f else 1f
-        // Keep text legible while dragging; the stronger fade belongs to the confirmed exit.
-        alpha = (1f - .12f * amount) * (1f - finishing)
+        // Let the slide reveal the parent; keep text legible through the exit.
+        alpha = 1f - .08f * amount - .12f * finishing
         scaleX = 1f - .018f * amount
         scaleY = scaleX
         transformOrigin = TransformOrigin.Center
-        shape = RoundedCornerShape((16f * amount).dp)
+        shape = RoundedCornerShape((16f * maxOf(amount, finishing)).dp)
         // Keep the same clipping path through the last return frame. Toggling clipping
         // off exactly at zero can rebuild the layer as the page lands, producing a flash.
         clip = true

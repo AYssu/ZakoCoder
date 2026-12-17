@@ -72,9 +72,15 @@ class VirtualScreenRootService : RootService() {
                 reader.setOnImageAvailableListener({ source ->
                     // Keep one native buffer; converting every display frame would consume CPU
                     // while the preview is hidden. Capture alone converts the latest buffer.
-                    val image = runCatching { source.acquireLatestImage() }.getOrNull()
-                    if (image != null) synchronized(pixelsLock) {
-                        if (images === source && !revoked && image.timestamp >= frameBarrierNanos) {
+                    // Acquisition and close share the same lock: closing an ImageReader also
+                    // invalidates acquired Images, including one waiting to be published.
+                    synchronized(pixelsLock) {
+                        if (images !== source || revoked) return@synchronized
+                        val image = try { source.acquireLatestImage() }
+                        catch (_: IllegalStateException) { null }
+                        catch (_: UnsupportedOperationException) { null }
+                        if (image == null) return@synchronized
+                        if (image.timestamp >= frameBarrierNanos) {
                             latestImage?.close()
                             latestImage = image
                             latestImageGeneration = frameGeneration
@@ -126,7 +132,7 @@ class VirtualScreenRootService : RootService() {
             val diagnosticAction = action.takeIf { it in setOf("observe", "assert_text", "back", "click", "long_click", "input_text", "swipe", "scroll") } ?: "unsupported"
             timedStage("execute_action", diagnosticAction) {
                 check(target != null && (packageName.isEmpty() || packageName == target)) { "virtual_display_target_changed" }
-                val current = readFrame()
+                val current = if (action == "observe") observeFrame() else readFrame()
                 try {
                     when (action) {
                         "observe" -> observe(current)
@@ -248,7 +254,9 @@ class VirtualScreenRootService : RootService() {
 
     private fun displayId(): Int {
         check(!revoked) { "virtual_display_permission_revoked" }
-        return requireVirtualDisplayId(checkNotNull(display) { "virtual_display_not_started" }.display.displayId)
+        val current = checkNotNull(display) { "virtual_display_not_started" }.display
+        check(current.isValid) { "virtual_display_removed" }
+        return requireVirtualDisplayId(current.displayId)
     }
 
     private fun createOwnedDisplay(width: Int, height: Int, densityDpi: Int, reader: ImageReader, flags: Int): VirtualDisplay {
@@ -392,7 +400,7 @@ class VirtualScreenRootService : RootService() {
                 return bytes
             } catch (error: IllegalStateException) {
                 // Permission, sensitive windows/nodes and identity changes never retry.
-                if (error.message !in setOf("virtual_display_frame_changed", "virtual_display_frame_not_ready", "virtual_display_window_not_ready")) throw error
+                if (!virtualFramePending(error.message, capture = true)) throw error
                 val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining <= 0) throw error
                 displayId() // A cancellation must terminate before the next read.
@@ -406,23 +414,27 @@ class VirtualScreenRootService : RootService() {
         try {
             check(current.nodes.none { it.sensitive }) { "virtual_display_sensitive_frame" }
             awaitFreshPixels(deadline)
-            val bytes = synchronized(pixelsLock) {
+            val bitmap = synchronized(pixelsLock) {
                 val image = checkNotNull(latestImage) { "virtual_display_frame_not_ready" }
                 check(latestImageGeneration == frameGeneration && image.timestamp >= frameBarrierNanos) { "virtual_display_frame_not_ready" }
                 val plane = image.planes.firstOrNull() ?: error("virtual_display_capture_failed")
                 check(plane.pixelStride == 4) { "virtual_display_pixel_format" }
                 val padded = createBitmap(plane.rowStride / plane.pixelStride, image.height)
-                var bitmap: Bitmap? = null
+                var keepPadded = false
                 try {
                     plane.buffer.rewind()
                     padded.copyPixelsFromBuffer(plane.buffer)
-                    bitmap = if (padded.width == image.width) padded else Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
-                    java.io.ByteArrayOutputStream().use { output ->
-                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "virtual_display_capture_failed" }
-                        output.toByteArray().also { check(it.size <= 12_582_912) { "virtual_display_capture_too_large" } }
-                    }
-                } finally { if (bitmap !== padded) bitmap?.recycle(); padded.recycle() }
+                    keepPadded = padded.width == image.width
+                    if (keepPadded) padded else Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+                } finally { if (!keepPadded) padded.recycle() }
             }
+            // Do not stall the ImageReader queue during PNG compression.
+            val bytes = try {
+                java.io.ByteArrayOutputStream().use { output ->
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "virtual_display_capture_failed" }
+                    output.toByteArray().also { check(it.size <= 12_582_912) { "virtual_display_capture_too_large" } }
+                }
+            } finally { bitmap.recycle() }
             // Recheck sensitive windows and node identity after reading pixels. No prior
             // bytes are reused if an in-app transition changed the observed projection.
             readFrame(deadline).use { after ->
@@ -431,6 +443,21 @@ class VirtualScreenRootService : RootService() {
             }
             return bytes
         } finally { current.close() }
+    }
+
+    // A window may briefly have no accessibility root between activities. Retry only
+    // observation, never an input or an authorization check that has failed.
+    private fun observeFrame(): Frame {
+        val deadline = SystemClock.elapsedRealtime() + 8000
+        repeat(2) {
+            try { return readFrame(deadline) }
+            catch (error: IllegalStateException) {
+                if (!virtualFramePending(error.message, capture = false) ||
+                    SystemClock.elapsedRealtime() + 120 >= deadline) throw error
+                SystemClock.sleep(120)
+            }
+        }
+        return readFrame(deadline)
     }
 
     private fun readFrame(deadline: Long = SystemClock.elapsedRealtime() + 8000): Frame {
@@ -590,8 +617,10 @@ class VirtualScreenRootService : RootService() {
         owner?.let { runCatching { it.unlinkToDeath(death, 0) } }; owner = null
         runCatching { display?.release() }; display = null
         runCatching { images?.setOnImageAvailableListener(null, null) }
-        synchronized(pixelsLock) { latestImage?.close(); latestImage = null }
-        runCatching { images?.close() }; images = null
+        synchronized(pixelsLock) {
+            latestImage?.close(); latestImage = null
+            runCatching { images?.close() }; images = null
+        }
         runCatching { automation?.let { UiAutomation::class.java.getMethod("disconnect").invoke(it) } }; automation = null
         imageThread?.quitSafely(); imageThread = null
         automationThread?.quitSafely(); automationThread = null

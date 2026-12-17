@@ -113,7 +113,7 @@ internal fun aiChangeRowsForTurn(state: AiState, turn: Int, snapshot: AiChangesS
             result.putIfAbsent(path, AiReview(path, changes.first().before?.text, changes.last().after.text))
         }
     }
-    return result.values.toList()
+    return result.values.filter { it.directory || it.before != it.after || it.beforeMode != it.afterMode }
 }
 
 @Composable
@@ -133,11 +133,8 @@ internal fun AiConversationChangeCard(
     val rows = rememberChangeRows(state, turn, read.snapshot)
     val summaries = rememberChangeSummaries(rows)
     var open by remember(state.projectId, state.conversationId, turn, state.workspaceRevision) { mutableStateOf(false) }
-    if (read.snapshot.status == AiChangesStatus.NoTask ||
-        (read.snapshot.status == AiChangesStatus.Ready && rows.isEmpty()) ||
-        (rows.isEmpty() && (read.snapshot.status == AiChangesStatus.Loading ||
-            ((state.active || state.questionContinuation != null) &&
-                read.snapshot.status in setOf(AiChangesStatus.Running, AiChangesStatus.Unsealed))))) return
+    // The explicit changes panel still exposes missing/failed checkpoints and retry.
+    if (rows.isEmpty()) return
     val limited = read.snapshot.checkpoint?.limited == true ||
         (turn == state.turn && state.commandReviewLimited) || rows.any { row -> read.snapshot.changes.none { it.path == row.path } }
     val qualifier = when (read.snapshot.status) {
@@ -154,7 +151,7 @@ internal fun AiConversationChangeCard(
         contentPadding = PaddingValues(horizontal = 8.dp)) {
         WorkbenchIcon(Glyph.File, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(4.dp))
-        val counts = summaries?.takeIf { rows.isNotEmpty() }
+        val counts = summaries?.takeIf { it.values.any { n -> n.added != 0 || n.removed != 0 } }
         val addedColor = changeAddedColor()
         val removedColor = changeRemovedColor()
         val summary = buildAnnotatedString {
@@ -184,17 +181,16 @@ internal fun AiConversationChangeCard(
         Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (rows.isEmpty()) stringResource(R.string.ai_file_changes_title)
-                    else stringResource(if (rows.any { it.directory }) R.string.ai_file_changes_count else R.string.ai_changes_files_count, rows.size),
+                Text(stringResource(if (rows.any { it.directory }) R.string.ai_file_changes_count else R.string.ai_changes_files_count, rows.size),
                     style = MaterialTheme.typography.labelLarge)
                 Box(Modifier.weight(1f)) {
-                    if (summaries != null && rows.isNotEmpty()) ChangeRatio(summaries.values.sumOf { it.added }, summaries.values.sumOf { it.removed })
+                    if (summaries != null) ChangeRatio(summaries.values.sumOf { it.added }, summaries.values.sumOf { it.removed })
                 }
-                if (summaries != null && rows.isNotEmpty()) ChangeNumbers(AiLineSummary(summaries.values.sumOf { it.added }, summaries.values.sumOf { it.removed }))
-                else if (rows.isNotEmpty()) Text(stringResource(R.string.loading), style = MaterialTheme.typography.labelSmall)
+                if (summaries != null) ChangeNumbers(AiLineSummary(summaries.values.sumOf { it.added }, summaries.values.sumOf { it.removed }))
+                else Text(stringResource(R.string.loading), style = MaterialTheme.typography.labelSmall)
                 WorkbenchIcon(Glyph.Next, Modifier.size(16.dp))
             }
-            ChangesStatus(read.snapshot, rows.isEmpty(), { retry++ })
+            ChangesStatus(read.snapshot, false, { retry++ })
             ChangesLimitations(state, turn, read.snapshot, rows)
         }
     }
@@ -307,7 +303,7 @@ private fun ChangesList(state: AiState, turn: Int, snapshot: AiChangesSnapshot, 
         items(sorted, key = { it.path }) { item ->
             Column {
                 val expansion = stringResource(if (expanded == item.path) R.string.mobile_expanded else R.string.mobile_collapsed)
-                Column(Modifier.fillMaxWidth().semantics { stateDescription = expansion }
+                Column(Modifier.fillMaxWidth().roundedFeedback().semantics { stateDescription = expansion }
                     .clickable(role = Role.Button) { expanded = if (expanded == item.path) null else item.path }
                     .heightIn(min = 48.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,6 +355,7 @@ private fun ChangesLimitations(state: AiState, turn: Int, snapshot: AiChangesSna
 
 @Composable
 private fun ChangeNumbers(count: AiLineSummary) {
+    if (count.added == 0 && count.removed == 0) return
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.ai_file_changes_added, count.added), fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.labelMedium, color = changeAddedColor())
@@ -373,12 +370,11 @@ private fun ChangeNumbers(count: AiLineSummary) {
 @Composable
 private fun ChangeRatio(added: Int, removed: Int) {
     val total = added.toLong() + removed
+    if (total == 0L) return
     Row(Modifier.fillMaxWidth().height(3.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
         .background(MaterialTheme.colorScheme.outlineVariant)) {
-        if (total > 0) {
-            if (added > 0) Box(Modifier.weight((added.toDouble() / total).toFloat()).fillMaxHeight().background(changeAddedColor()))
-            if (removed > 0) Box(Modifier.weight((removed.toDouble() / total).toFloat()).fillMaxHeight().background(changeRemovedColor()))
-        }
+        if (added > 0) Box(Modifier.weight((added.toDouble() / total).toFloat()).fillMaxHeight().background(changeAddedColor()))
+        if (removed > 0) Box(Modifier.weight((removed.toDouble() / total).toFloat()).fillMaxHeight().background(changeRemovedColor()))
     }
 }
 

@@ -89,7 +89,7 @@ internal fun AiModelPickerContent(state: AiModelsState, locked: Boolean,
 private fun PickerRow(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
         .semantics { this.selected = selected }
-        .clickable(enabled = enabled, role = Role.RadioButton, onClick = rememberWorkbenchClickFeedback(onClick)).padding(horizontal = 12.dp),
+        .roundedFeedback().clickable(enabled = enabled, role = Role.RadioButton, onClick = rememberWorkbenchClickFeedback(onClick)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

@@ -24,7 +24,7 @@ public final class SharedFileFixtureProvider extends ContentProvider {
         if ("no-metadata".equals(id)) return result;
         String name = "messy-name".equals(id) ? "../private\\report\n\u202E.txt" : "long-name".equals(id) ? repeat("n", 150) + ".txt" : "source.kt";
         Long size;
-        if ("archive-declared-large".equals(id)) size = Long.valueOf(33554433L);
+        if ("archive-declared-large".equals(id)) size = Long.valueOf(134217729L);
         else if ("archive-undeclared-large".equals(id)) size = null;
         else if ("declared-large".equals(id)) size = Long.valueOf(1048577L);
         else if ("undeclared-large".equals(id)) size = null;
@@ -47,7 +47,7 @@ public final class SharedFileFixtureProvider extends ContentProvider {
                 if ("archive-undeclared-large".equals(id)) {
                     byte[] block = new byte[65536];
                     Arrays.fill(block, (byte) 'x');
-                    for (int i = 0; i < 512; i++) output.write(block);
+                    for (int i = 0; i < 2048; i++) output.write(block);
                     output.write('x');
                 } else output.write(bytes);
             } catch (IOException ignored) {

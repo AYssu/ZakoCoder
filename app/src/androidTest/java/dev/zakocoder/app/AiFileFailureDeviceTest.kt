@@ -29,6 +29,63 @@ class AiFileFailureDeviceTest {
             .single { it.optString("role") == "tool" && it.optString("tool_call_id") == callId }.getString("content")
     }
 
+    @Test(timeout = 90000) fun unsupportedReadAllowsAnAlternativeButStillRequiresCommandApproval() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            val root = File(f.root, "project").apply { mkdir() }
+            File(root, "legacy.txt").writeBytes(byteArrayOf(0xff.toByte(), 0xfe.toByte(), 65, 0))
+            val commands = mutableListOf<String>()
+            val ai = AiController(wrapper(f), { root }, { _, _ -> false }, { _, command ->
+                commands += command
+                dev.zakocoder.app.runtime.CommandResult(0, "python3")
+            }, {}, {}, f.transport, f.config, history = f.history)
+            try {
+                main { ai.select("format-recovery") }; ready(ai)
+                f.enqueue(calls = listOf(call("read", "read_file", "path" to "legacy.txt")))
+                f.enqueue(calls = listOf(call("probe", "run_command", "command" to "command -v python3", "reason" to "检查可用的解析工具")))
+                f.enqueue("Python 可用。")
+                main { assertTrue(ai.send("确认可以用什么工具读取 legacy.txt")) }
+                await { ai.state.value.approval != null || !ai.state.value.active }
+                assertNotNull(ai.state.value.approval)
+                assertTrue(commands.isEmpty())
+                val failure = ai.state.value.events.first().output
+                assertTrue(failure, failure.startsWith("[FILE_UNSUPPORTED]") && "Python" in failure && "rg" in failure)
+                main { ai.approve(AiDecision.Once) }; await { !ai.state.value.active }
+                assertEquals(AiPhase.Completed, ai.state.value.phase)
+                assertEquals(listOf("command -v python3"), commands)
+            } finally { main { ai.stop() } }
+        }
+    }
+
+    @Test(timeout = 90000) fun oversizedReadAndSearchContinueTheLoopWithoutAuthorizingOverwrite() = runBlocking {
+        AiDeviceTest.Fixture(context).use { f ->
+            val root = File(f.root, "project").apply { mkdir() }
+            val file = File(root, "large.log").apply { writeText("x".repeat(1024 * 1024) + "\n匹配行\n不在范围内") }
+            val bytes = file.length()
+            val ai = AiController(wrapper(f), { root }, { _, _ -> false }, { _, _ -> error("No command needed") },
+                {}, { error("Unexpected write") }, f.transport, f.config, history = f.history)
+            try {
+                main { ai.select("streamed-file") }; ready(ai)
+                f.enqueue(calls = listOf(call("find", "search_files", "path" to file.name, "query" to "匹配行")))
+                f.enqueue(calls = listOf(call("read", "read_file", "path" to file.name, "start_line" to 2, "end_line" to 2)))
+                f.enqueue(calls = listOf(call("overwrite", "write_file", "path" to file.name, "content" to "truncated")))
+                f.enqueue("已找到匹配行，未改动文件。")
+                main { assertTrue(ai.send("在 large.log 中查找匹配行")) }
+                await { !ai.state.value.active || ai.state.value.approval != null }
+                assertNull(ai.state.value.approval)
+                assertEquals(AiPhase.Completed, ai.state.value.phase)
+                val requests = List(4) { f.server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8() }
+                val match = JSONObject(toolOutput(requests[1], "find")).getJSONArray("matches").getJSONObject(0)
+                assertEquals(2, match.getInt("line"))
+                val page = JSONObject(toolOutput(requests[2], "read"))
+                assertEquals("匹配行\n", page.getString("content"))
+                assertEquals(match.getInt("offset"), page.getInt("offset"))
+                assertTrue(page.getBoolean("read_only"))
+                assertTrue(toolOutput(requests[3], "overwrite").startsWith("[READ_REQUIRED]"))
+                assertEquals(bytes, file.length())
+            } finally { main { ai.stop() } }
+        }
+    }
+
     @Test(timeout = 120000) fun failedRangeDoesNotAuthorizeWriteAndConflictCanRecoverWithoutLosingProgress() = runBlocking {
         AiDeviceTest.Fixture(context).use { f ->
             val root = File(f.root, "project").apply { mkdir() }

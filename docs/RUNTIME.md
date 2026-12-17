@@ -61,7 +61,7 @@ PRoot 硬链接模拟使用持久 `rootfs/.zakocoder-links`，统一将规范化
 
 保留官方布局：`/root/.codex/packages/standalone/releases/0.172.0-<target>`，`current` 指向该目录，`/root/.local/bin/codex` 和 `codex-code-mode-host` 指向对应启动文件。旧启动文件保留唯一命名备份；已有损坏或未知的固定版本目录不会自动删除，需用户移走后重试。完整归档缓存在 `/root/.cache/zakocoder/codex`，下载中断保留部分文件；取消不会回滚已安装的 APT 包。后续通过 Codex 自身更新到的完整安装可继续被检测识别。
 
-新终端及项目命令的 PATH 包含 `/root/.local/bin`；安装前已打开的终端需要重新创建。在终端执行 `codex --version`、`codex doctor` 检查，再运行 `codex login` 登录或自行在 Ubuntu 中配置兼容服务，最后运行 `codex`。安装器不读取、导入或改写 Codex 账号凭据及 `config.toml`，也不将 ZakoCoder 的模型配置传入 Codex。
+新终端及项目命令的 PATH 包含 `/root/.local/bin`；安装前已打开的终端需要重新创建。在终端执行 `codex --version`、`codex doctor` 检查，再运行 `codex login` 登录或自行在 Ubuntu 中配置兼容服务，最后运行 `codex`。应用管理的 Bash/Zsh 交互终端中，官方工具包的 `codex`、`codex resume` 和 `codex fork` 默认使用 `--no-daemon`，避免依赖 `ps` 和常驻服务；不修改沙箱或审批策略。安装器不读取、导入或改写 Codex 账号凭据及 `config.toml`，也不将 ZakoCoder 的模型配置传入 Codex。
 
 本功能仅提供终端工具安装与完整性／版本探测，不接管应用对话。探测就绪不代表已登录、模型可用或沙箱可运行；未配置账号/API 时由 Codex 提示。PRoot 不提供系统级安全隔离，其环境可能无法使用 Codex 的 bubblewrap 沙箱。应用不会自动设置无沙箱参数或改写审批策略；若出现相关错误，用户需根据 Codex 提示明确决定运行策略。来源、许可及固定摘要见[第三方说明](../THIRD_PARTY.md)。
 

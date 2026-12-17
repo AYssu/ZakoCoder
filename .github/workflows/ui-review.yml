@@ -153,7 +153,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -euo pipefail
-          classes='dev.zakocoder.app.ui.FloatingConversationDeviceTest'
+          classes='dev.zakocoder.app.ui.FloatingConversationDeviceTest,dev.zakocoder.app.ui.AppUpdateUiDeviceTest'
           adb -s emulator-5554 shell am instrument -w -r -e class "$classes" dev.zakocoder.app.runtimecheck.test/androidx.test.runner.AndroidJUnitRunner | tee out/ui-review/floating.txt
           grep -Eq '^OK \([0-9]+ tests?\)' out/ui-review/floating.txt
       - uses: ./.github/actions/ui-failure

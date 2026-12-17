@@ -96,102 +96,140 @@ class AiFileAttachmentStore(context: Context) {
     }
 
     /** Character offsets are UTF-16 positions excluding a leading BOM, with intact surrogate pairs. */
-    suspend fun read(attachment: AiFileAttachment, offset: Int = 0, limit: Int = 12000): JSONObject = guarded {
+    suspend fun read(attachment: AiFileAttachment, offset: Int = 0, limit: Int = 12000, lines: IntRange? = null): JSONObject = guarded {
         if (offset < 0 || offset > AiFileAttachments.MAX_FILE_BYTES || limit !in 1..12000)
             failure(AiFileAttachmentException.Reason.Unsupported)
         archiveLock.withLock {
-            textReader(attachment).use { reader ->
-                var position = 0
-                var first = true
-                suspend fun next(): String? {
-                    currentCoroutineContext().ensureActive()
-                    var value = reader.read()
-                    if (first) { first = false; if (value == 0xFEFF) value = reader.read() }
-                    if (value < 0) return null
-                    val char = value.toChar()
-                    validateTextChar(char)
-                    if (char.isHighSurrogate()) {
-                        val low = reader.read()
-                        if (low < 0 || !low.toChar().isLowSurrogate()) failure(AiFileAttachmentException.Reason.Unsupported)
-                        return "$char${low.toChar()}"
-                    }
-                    if (char.isLowSurrogate()) failure(AiFileAttachmentException.Reason.Unsupported)
-                    return char.toString()
+            textReader(attachment).use { page(it, offset, limit, lines) }
+                .put("id", attachment.id).put("bytes", attachment.bytes)
+        }
+    }
+
+    // Skip in blocks, not one allocation and coroutine lookup per character near EOF.
+    // Do not call readLine(): a whole 100 MiB attachment may be a single line.
+    private suspend fun page(reader: BufferedReader, offset: Int, limit: Int, lines: IntRange?): JSONObject {
+        reader.mark(1)
+        if (reader.read() != 0xFEFF) reader.reset()
+        val buffer = CharArray(8192)
+        val content = StringBuilder()
+        val size = maxOf(2, limit)
+        var position = 0
+        var line = 1
+        var more = false
+        loop@ while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = reader.read(buffer)
+            if (count < 0) break
+            for (index in 0 until count) {
+                val char = buffer[index]
+                validateTextChar(char)
+                if (position >= AiFileAttachments.MAX_FILE_BYTES) failure(AiFileAttachmentException.Reason.TooLarge)
+                if (position >= offset && (lines == null || line >= lines.first)) {
+                    if (content.isEmpty() && char.isLowSurrogate()) failure(AiFileAttachmentException.Reason.Unsupported)
+                    if (content.length == size || (lines != null && line > lines.last)) { more = true; break@loop }
+                    content.append(char)
                 }
-                while (position < offset) {
-                    val token = next() ?: break
-                    position += token.length
-                    if (position > offset) failure(AiFileAttachmentException.Reason.Unsupported)
-                }
-                val content = StringBuilder()
-                var more = false
-                while (true) {
-                    val token = next() ?: break
-                    if (content.length + token.length > maxOf(2, limit)) { more = true; break }
-                    content.append(token)
-                    position += token.length
-                }
-                JSONObject().put("id", attachment.id).put("bytes", attachment.bytes).put("offset", minOf(offset, position))
-                    .put("content", content.toString()).put("next_offset", position).put("has_more", more)
+                position++
+                if (char == '\n') line++
             }
         }
+        val start = position - content.length
+        if (content.lastOrNull()?.isHighSurrogate() == true) content.setLength(content.length - 1)
+        return JSONObject().put("offset", start).put("content", content.toString())
+            .put("next_offset", start + content.length).put("has_more", more)
     }
 
     /** Literal streaming search, with bounded snippets even for a single enormous line. */
     suspend fun search(attachment: AiFileAttachment, query: String, limit: Int = 30, caseSensitive: Boolean = true): JSONObject = guarded {
+        archiveLock.withLock {
+            textReader(attachment).use { find(it, query, limit, caseSensitive) }
+                .put("id", attachment.id).put("bytes", attachment.bytes)
+        }
+    }
+
+    /** Only for paths already resolved by AiProjectFiles. Never creates an edit baseline. */
+    internal suspend fun streamProject(file: File, path: String, tool: AiTool, args: JSONObject): String {
+        val bytes = file.length()
+        if (bytes > AiFileAttachments.MAX_FILE_BYTES) throw AiFileFailure(AiFileFailure.Reason.FILE_LIMIT)
+        val result = try {
+            openText(file, bytes).use { reader ->
+                if (tool == AiTool.ReadFile) {
+                    val offset = args.optInt("offset", 0)
+                    val limit = args.optInt("limit", 12000)
+                    if (offset !in 0L..bytes || limit !in 1..64000)
+                        throw AiFileFailure(AiFileFailure.Reason.INVALID_RANGE)
+                    page(reader, offset, minOf(12000, limit), streamLineRange(args))
+                } else {
+                    val query = args.getString("query")
+                    val limit = args.optInt("limit", 80)
+                    if (limit !in 1..200 || query.length !in 1..256 || query.any { it == '\n' || it == '\r' })
+                        throw AiFileFailure(AiFileFailure.Reason.INVALID_RANGE)
+                    val found = find(reader, query, minOf(100, limit), args.optBoolean("case_sensitive", true))
+                    val matches = found.getJSONArray("matches")
+                    for (index in 0 until matches.length()) matches.getJSONObject(index).put("path", path)
+                    found.put("visited", 1).put("skipped", 0)
+                }
+            }
+        } catch (error: AiFileAttachmentException) {
+            throw AiFileFailure(when (error.reason) {
+                AiFileAttachmentException.Reason.Unsupported -> AiFileFailure.Reason.FILE_UNSUPPORTED
+                AiFileAttachmentException.Reason.TooLarge -> AiFileFailure.Reason.FILE_LIMIT
+                else -> AiFileFailure.Reason.FILE_UNAVAILABLE
+            })
+        }
+        return result.put("path", path).put("bytes", bytes).put("read_only", true).toString()
+    }
+
+    private suspend fun find(reader: BufferedReader, query: String, limit: Int, caseSensitive: Boolean): JSONObject {
         if (query.isEmpty() || query.length > 256 || query.any { it == '\n' || it == '\r' } || limit !in 1..100)
             failure(AiFileAttachmentException.Reason.Unsupported)
         validateUnicodeQuery(query)
-        archiveLock.withLock {
-            val needle = if (caseSensitive) query else query.map(Char::lowercaseChar).joinToString("")
-            val prefix = IntArray(needle.length)
-            for (index in 1 until needle.length) {
-                var candidate = prefix[index - 1]
-                while (candidate > 0 && needle[index] != needle[candidate]) candidate = prefix[candidate - 1]
-                if (needle[index] == needle[candidate]) candidate++
-                prefix[index] = candidate
-            }
-            val matches = JSONArray()
-            var truncated = false
-            textReader(attachment).use { reader ->
-                var line = 1
-                var offset = 0
-                var column = 0L
-                var matched = 0
-                var first = true
-                val snippet = CharArray(240)
-                var snippetSize = 0
-                var snippetStart = 0
-                val buffer = CharArray(8192)
-                loop@ while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = reader.read(buffer)
-                    if (count < 0) break
-                    for (index in 0 until count) {
-                        val char = buffer[index]
-                        if (first) { first = false; if (char == '\uFEFF') continue }
-                        offset++
-                        validateTextChar(char)
-                        if (char == '\n') { line++; column = 0; matched = 0; snippetSize = 0; snippetStart = 0; continue }
-                        column++
-                        if (snippetSize < snippet.size) { snippet[(snippetStart + snippetSize) % snippet.size] = char; snippetSize++ }
-                        else { snippet[snippetStart] = char; snippetStart = (snippetStart + 1) % snippet.size }
-                        val compared = if (caseSensitive) char else char.lowercaseChar()
-                        while (matched > 0 && compared != needle[matched]) matched = prefix[matched - 1]
-                        if (compared == needle[matched]) matched++
-                        if (matched == needle.length) {
-                            if (matches.length() == limit) { truncated = true; break@loop }
-                            val text = CharArray(snippetSize) { snippet[(snippetStart + it) % snippet.size] }.concatToString()
-                                .let { if (it.firstOrNull()?.isLowSurrogate() == true) it.drop(1) else it }
-                            matches.put(JSONObject().put("offset", offset - needle.length).put("line", line).put("column", column - needle.length + 1)
-                                .put("text", (if (column > snippetSize) "…" else "") + text))
-                            matched = prefix[matched - 1]
-                        }
-                    }
+        val needle = if (caseSensitive) query else query.map(Char::lowercaseChar).joinToString("")
+        val prefix = IntArray(needle.length)
+        for (index in 1 until needle.length) {
+            var candidate = prefix[index - 1]
+            while (candidate > 0 && needle[index] != needle[candidate]) candidate = prefix[candidate - 1]
+            if (needle[index] == needle[candidate]) candidate++
+            prefix[index] = candidate
+        }
+        val matches = JSONArray()
+        var truncated = false
+        var line = 1
+        var offset = 0
+        var column = 0L
+        var matched = 0
+        var first = true
+        val snippet = CharArray(240)
+        var snippetSize = 0
+        var snippetStart = 0
+        val buffer = CharArray(8192)
+        loop@ while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = reader.read(buffer)
+            if (count < 0) break
+            for (index in 0 until count) {
+                val char = buffer[index]
+                if (first) { first = false; if (char == '\uFEFF') continue }
+                if (++offset > AiFileAttachments.MAX_FILE_BYTES) failure(AiFileAttachmentException.Reason.TooLarge)
+                validateTextChar(char)
+                if (char == '\n') { line++; column = 0; matched = 0; snippetSize = 0; snippetStart = 0; continue }
+                column++
+                if (snippetSize < snippet.size) { snippet[(snippetStart + snippetSize) % snippet.size] = char; snippetSize++ }
+                else { snippet[snippetStart] = char; snippetStart = (snippetStart + 1) % snippet.size }
+                val compared = if (caseSensitive) char else char.lowercaseChar()
+                while (matched > 0 && compared != needle[matched]) matched = prefix[matched - 1]
+                if (compared == needle[matched]) matched++
+                if (matched == needle.length) {
+                    if (matches.length() == limit) { truncated = true; break@loop }
+                    val text = CharArray(snippetSize) { snippet[(snippetStart + it) % snippet.size] }.concatToString()
+                        .let { if (it.firstOrNull()?.isLowSurrogate() == true) it.drop(1) else it }
+                    matches.put(JSONObject().put("offset", offset - needle.length).put("line", line).put("column", column - needle.length + 1)
+                        .put("text", (if (column > snippetSize) "…" else "") + text))
+                    matched = prefix[matched - 1]
                 }
             }
-            JSONObject().put("id", attachment.id).put("bytes", attachment.bytes).put("matches", matches).put("truncated", truncated)
         }
+        return JSONObject().put("matches", matches).put("truncated", truncated)
     }
 
     suspend fun deleteAll(attachments: Collection<AiFileAttachment>) = guarded {
@@ -228,13 +266,16 @@ class AiFileAttachmentStore(context: Context) {
                 "application/x-bzip2", "application/x-xz", "application/zstd", "application/vnd.android.package-archive"))
             failure(AiFileAttachmentException.Reason.Unsupported)
         ensureDirectory()
-        val file = File(directory, "${attachment.id}.bin")
-        val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+        return openText(File(directory, "${attachment.id}.bin"), attachment.bytes)
+    }
+
+    private fun openText(file: File, bytes: Long): BufferedReader {
+        val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
         // Android streams constructed with FileDescriptor borrow it. Transfer a duplicate
         // to the platform owner and always release the original, including failed preflight.
         val owned = try {
             val info = Os.fstat(descriptor)
-            if (!OsConstants.S_ISREG(info.st_mode) || info.st_size != attachment.bytes) failure(AiFileAttachmentException.Reason.Unavailable)
+            if (!OsConstants.S_ISREG(info.st_mode) || info.st_size != bytes) failure(AiFileAttachmentException.Reason.Unavailable)
             ParcelFileDescriptor.dup(descriptor)
         } finally { Os.close(descriptor) }
         val input = try { ParcelFileDescriptor.AutoCloseInputStream(owned) }
@@ -324,4 +365,13 @@ class AiFileAttachmentStore(context: Context) {
     private fun failure(reason: AiFileAttachmentException.Reason): Nothing = throw AiFileAttachmentException(reason)
 
     private companion object { val archiveLock = Mutex() }
+}
+
+internal fun streamLineRange(args: JSONObject): IntRange? {
+    if (!args.has("start_line") && !args.has("end_line")) return null
+    val first = args.optInt("start_line", 1)
+    val last = args.optInt("end_line", first + 199)
+    if (args.has("offset") || args.has("limit") || first < 1 || last < first || last - first >= 1000)
+        throw AiFileFailure(AiFileFailure.Reason.INVALID_RANGE)
+    return first..last
 }

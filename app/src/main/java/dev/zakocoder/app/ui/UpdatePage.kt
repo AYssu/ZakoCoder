@@ -1,6 +1,15 @@
 package dev.zakocoder.app.ui
 
-import top.yukonga.miuix.kmp.preference.RadioButtonPreference
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import dev.zakocoder.app.ui.theme.LocalWorkbenchPalette
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -48,51 +57,85 @@ internal fun UpdatePage(updates: AppUpdates, onBack: () -> Unit) {
 internal fun UpdateContent(state: UpdateState, configure: (Boolean, UpdateChannel) -> Unit, check: () -> Unit,
     download: () -> Unit, cancel: () -> Unit, install: () -> Unit) {
     val busy = state.phase == UpdatePhase.Checking || state.phase == UpdatePhase.Downloading
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(stringResource(R.string.update_current, state.currentVersion), style = MaterialTheme.typography.titleMedium)
-        DetailGroup(stringResource(R.string.update_title)) {
+    val release = state.release
+    val palette = LocalWorkbenchPalette.current
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WorkbenchBrandMark(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)))
+            Text(release?.let { stringResource(R.string.update_available, it.tag) } ?: stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineSmall, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.update_current, state.currentVersion), style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(4.dp))
+            state.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) }
+            when {
+                state.phase == UpdatePhase.Downloading -> {
+                    WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth(),
+                        progress = if (state.total > 0) ({ state.received.toFloat() / state.total }) else null)
+                    Text(stringResource(R.string.update_downloading, StorageUsage.format(state.received), StorageUsage.format(state.total)),
+                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    WorkbenchSecondaryButton(cancel, button) { Text(stringResource(R.string.cancel)) }
+                }
+                state.phase == UpdatePhase.Ready -> {
+                    Text(stringResource(R.string.update_ready), style = MaterialTheme.typography.bodySmall, color = palette.primary)
+                    WorkbenchPrimaryButton(install, button) { Text(stringResource(R.string.update_install)) }
+                }
+                release != null && !busy -> {
+                    WorkbenchPrimaryButton(download, button) {
+                        Text(stringResource(R.string.update_download, StorageUsage.format(release.apk.size)))
+                    }
+                }
+                else -> {
+                    if (state.phase == UpdatePhase.Current) Text(stringResource(R.string.update_latest),
+                        style = MaterialTheme.typography.bodyMedium, color = palette.primary)
+                    WorkbenchPrimaryButton(check, button, enabled = state.initialized && !busy) {
+                        Text(stringResource(if (busy) R.string.update_checking else R.string.update_check))
+                    }
+                    if (busy) WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+        }
+        if (release != null) DetailGroup(stringResource(R.string.update_notes)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                key(release.tag, release.notes) { UpdateReleaseNotes(release.notes) }
+            }
+        }
+        DetailGroup(stringResource(R.string.update_preferences)) {
             SwitchPreference(title = stringResource(R.string.update_automatic),
                 summary = stringResource(R.string.update_automatic_hint), checked = state.automatic,
                 enabled = state.initialized && !busy, onCheckedChange = { configure(it, state.channel) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp))
+                modifier = button, insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp))
             GroupDivider()
-            Text(stringResource(R.string.update_channel), Modifier.padding(start = 16.dp, top = 12.dp), style = MaterialTheme.typography.labelLarge)
-            UpdateChannel.entries.forEach { channel ->
-                RadioButtonPreference(
-                    title = stringResource(if (channel == UpdateChannel.Stable) R.string.update_stable else R.string.update_beta),
-                    selected = state.channel == channel, enabled = state.initialized && !busy,
-                    onClick = { configure(state.automatic, channel) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp))
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.update_channel), style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.fillMaxWidth().selectableGroup().clip(RoundedCornerShape(14.dp))
+                    .background(palette.surfaceSunken).padding(4.dp).height(IntrinsicSize.Min)) {
+                    UpdateChannel.entries.forEach { channel ->
+                        val selected = state.channel == channel
+                        Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                            .then(if (selected) Modifier.background(palette.surfaceRaised) else Modifier)
+                            .selectable(selected, state.initialized && !busy, Role.RadioButton,
+                                onClick = { if (!selected) configure(state.automatic, channel) })
+                            .padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(stringResource(if (channel == UpdateChannel.Stable) R.string.update_stable else R.string.update_beta),
+                                textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) palette.primary else palette.textSecondary)
+                        }
+                    }
+                }
             }
         }
-        if (state.phase != UpdatePhase.Downloading && state.phase != UpdatePhase.Ready) WorkbenchSecondaryButton(onClick = check,
-            enabled = state.initialized && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(if (state.phase == UpdatePhase.Checking) R.string.update_checking else R.string.update_check))
+        if (release != null && !busy && state.phase != UpdatePhase.Ready) {
+            WorkbenchTextButton(check, button, enabled = state.initialized) { Text(stringResource(R.string.update_check)) }
         }
-        if (state.phase == UpdatePhase.Checking) WorkbenchLinearProgressIndicator(Modifier.fillMaxWidth())
-        if (state.phase == UpdatePhase.Current) Text(stringResource(R.string.update_latest), style = MaterialTheme.typography.bodyMedium)
-        state.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-        state.release?.let { release ->
-            Text(stringResource(R.string.update_available, release.tag), style = MaterialTheme.typography.titleMedium)
-            if (state.phase == UpdatePhase.Downloading) {
-                WorkbenchLinearProgressIndicator(progress = { if (state.total > 0) (state.received.toFloat() / state.total).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
-                Text(stringResource(R.string.update_downloading, StorageUsage.format(state.received), StorageUsage.format(state.total)), style = MaterialTheme.typography.bodySmall)
-                WorkbenchSecondaryButton(onClick = cancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.cancel)) }
-            } else if (state.phase == UpdatePhase.Ready) {
-                Text(stringResource(R.string.update_ready), style = MaterialTheme.typography.bodySmall)
-                WorkbenchPrimaryButton(onClick = install, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.update_install)) }
-            } else WorkbenchPrimaryButton(onClick = download, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.update_download, StorageUsage.format(release.apk.size)))
-            }
-            Text(stringResource(R.string.update_notes), style = MaterialTheme.typography.labelLarge)
-            key(release.tag, release.notes) {
-                UpdateReleaseNotes(release.notes)
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.update_security), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            CopyHelp(stringResource(R.string.update_security_details_title), stringResource(R.string.update_security_details_body))
         }
-        Text(stringResource(R.string.update_security), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        CopyHelp(stringResource(R.string.update_security_details_title), stringResource(R.string.update_security_details_body))
-        Spacer(Modifier.height(16.dp))
     }
 }
 

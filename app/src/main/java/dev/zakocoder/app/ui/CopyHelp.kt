@@ -22,7 +22,7 @@ internal fun CopyHelp(title: String, body: String, modifier: Modifier = Modifier
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .semantics { stateDescription = action }
-            .clickable(role = Role.Button, onClickLabel = action) { expanded = !expanded }
+            .roundedFeedback().clickable(role = Role.Button, onClickLabel = action) { expanded = !expanded }
             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,

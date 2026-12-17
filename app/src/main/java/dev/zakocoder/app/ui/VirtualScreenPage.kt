@@ -104,7 +104,9 @@ private fun VirtualScreenContent(workbench: Workbench, dialogWindow: Boolean = f
         operationJob = scope.launch {
             try { action() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (operationSerial == requested) operationError = fallback }
+            catch (_: Exception) {
+                if (operationSerial == requested && workbench.virtualScreen.state.value.error.isNullOrBlank()) operationError = fallback
+            }
             finally { if (operationSerial == requested) { working = false; operationJob = null } }
         }
     }
@@ -120,7 +122,7 @@ private fun VirtualScreenContent(workbench: Workbench, dialogWindow: Boolean = f
         try { workbench.screenTests.setScreenshotSharing(owner, enabled, lease) }
         catch (_: IllegalStateException) { operationError = fallback }
     }
-    LaunchedEffect(state.displayId, state.active) { preview = null }
+    LaunchedEffect(state.displayId, state.active, state.packageName) { preview = null }
     val content: @Composable () -> Unit = {
         val back = rememberWorkbenchBackMotion(dialogWindow = dialogWindow, onBack = onBack)
         SideEffect { onCloseReady?.invoke(back.close) }

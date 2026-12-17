@@ -71,7 +71,7 @@ internal fun AiPlanPanel(plan: List<AiPlanStep>, active: Boolean, panel: Int) {
         Column {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { stateDescription = reported }
-                .clickable(role = Role.Button, onClickLabel = action, onClick = rememberWorkbenchClickFeedback {
+                .roundedFeedback().clickable(role = Role.Button, onClickLabel = action, onClick = rememberWorkbenchClickFeedback {
                     choices = choices.copyOf().also { it[panel] = if (expanded) 0 else 1 }
                 }).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 WorkbenchIcon(Glyph.History, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -113,7 +113,7 @@ internal fun AiToolCard(event: AiToolEvent, terminalNumber: Int? = null, onTermi
         else androidx.compose.ui.graphics.Color.Transparent), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .semantics { stateDescription = expandState }
-            .clickable(role = Role.Button, onClickLabel = expandAction, onClick = rememberWorkbenchClickFeedback { expanded = !expanded })
+            .roundedFeedback().clickable(role = Role.Button, onClickLabel = expandAction, onClick = rememberWorkbenchClickFeedback { expanded = !expanded })
             .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WorkbenchIcon(aiToolGlyph(event.tool), Modifier.size(14.dp), tint = color)

@@ -154,7 +154,7 @@ internal fun AiTurnFooter(state: AiState, turn: Int, modifier: Modifier = Modifi
             Spacer(Modifier.weight(1f))
             Box {
                 Row(Modifier.heightIn(min = 48.dp).testTag("ai-turn-usage-context")
-                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .roundedFeedback().clickable(role = Role.Button) { expanded = !expanded }
                     .semantics { contentDescription = contextLabel; stateDescription = contextDescription }
                     .padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     UsageContextRing(context, colors, Modifier.size(17.dp))

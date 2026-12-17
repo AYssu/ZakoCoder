@@ -27,7 +27,7 @@ import dev.zakocoder.app.ai.AiPhase
 
 @Composable
 internal fun AiConversationProgress(state: AiState, onDetails: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onDetails),
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).roundedFeedback().clickable(role = Role.Button, onClick = onDetails),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f)) {
             AiPhaseText(stringResource(state.phase.label),

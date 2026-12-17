@@ -2,6 +2,7 @@ package dev.zakocoder.app.ai
 
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.Base64
 
 /** Explicit service capabilities; model names never select a protocol or silently trigger a retry. */
 internal object AiServiceRequestPolicy {
@@ -16,9 +17,15 @@ internal object AiServiceRequestPolicy {
         return config.copy(parameters = parameters)
     }
 
-    fun sessionCacheKey(project: String, conversation: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest("$project\u0000$conversation".toByteArray(Charsets.UTF_8))
-        return "zako-" + bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+    private const val MAX_CACHE_KEY_LENGTH = 64
+
+    fun sessionCacheKey(project: String, conversation: String): String =
+        compactCacheKey("$project\u0000$conversation")
+
+    // 48 ASCII characters including the prefix, leaving room for the summary suffix.
+    private fun compactCacheKey(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return "zako-" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
     fun apply(config: AiConfig, body: JSONObject, cacheKey: String?) {
@@ -58,7 +65,9 @@ internal object AiServiceRequestPolicy {
                 if (options.responsesCacheKey && cacheKey != null) {
                     if (!cacheKey.matches(Regex("[A-Za-z0-9_-]{1,128}")))
                         throw AiTransportException(kind = AiFailure.RequestConfiguration, diagnostic = "invalid_prompt_cache_key")
-                    body.put("prompt_cache_key", cacheKey)
+                    // Other callers (e.g. memory consolidation) have their own namespaces. Hash
+                    // the whole key rather than truncating away a distinguishing suffix.
+                    body.put("prompt_cache_key", if (cacheKey.length > MAX_CACHE_KEY_LENGTH) compactCacheKey(cacheKey) else cacheKey)
                 }
             }
             AiApiProtocol.Anthropic -> if (options.anthropicCache != AiAnthropicCache.Disabled) {

@@ -29,11 +29,14 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgres
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixCircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 
+/** Clip the pressed indication on otherwise transparent chat actions as well as icons. */
+internal fun Modifier.roundedFeedback(): Modifier = clip(RoundedCornerShape(12.dp))
+
 /** Miuix interaction with the workbench's existing touch targets and content colors. */
 @Composable
 internal fun WorkbenchIconButton(onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, content: @Composable () -> Unit) {
-    MiuixIconButton(onClick = onClick, modifier = modifier.semantics {
+    MiuixIconButton(onClick = onClick, modifier = modifier.roundedFeedback().semantics {
         role = Role.Button
         if (!enabled) disabled()
     }, enabled = enabled,

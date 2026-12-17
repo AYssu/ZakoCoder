@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -66,7 +67,7 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
             val palette = LocalWorkbenchPalette.current
             val windowTitle = stringResource(R.string.floating_title)
             if (!overlay.expanded) Surface(
-                Modifier.fillMaxSize().padding(4.dp).then(drag).clickable { floating.expand(true) },
+                Modifier.fillMaxSize().padding(4.dp).clip(RoundedCornerShape(16.dp)).then(drag).clickable { floating.expand(true) },
                 shape = RoundedCornerShape(16.dp), color = palette.surfaceRaised,
                 contentColor = palette.onPrimary, shadowElevation = 2.dp,
             ) {
@@ -77,18 +78,21 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                         .size(6.dp).background(palette.primary, CircleShape))
                 }
             } else Surface(
-                Modifier.fillMaxSize().padding(4.dp), shape = RoundedCornerShape(16.dp),
+                Modifier.fillMaxSize().padding(4.dp), shape = RoundedCornerShape(22.dp),
                 color = palette.surfaceRaised, contentColor = palette.textPrimary,
                 border = BorderStroke(1.dp, palette.borderHairline), shadowElevation = 2.dp,
             ) {
                 Column(Modifier.fillMaxSize().imePadding()) {
+                    Box(Modifier.fillMaxWidth().height(16.dp).then(drag), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(36.dp, 4.dp).background(palette.divider, CircleShape))
+                    }
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).heightIn(min = 48.dp).then(drag)
                             .semantics { contentDescription = windowTitle }, verticalArrangement = Arrangement.Center) {
                             Text(app.projects.singleOrNull { it.id == chat.projectId }?.name ?: stringResource(R.string.general_conversations),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall, color = palette.textPrimary)
-                            Text(stringResource(R.string.floating_message_preview),
+                            Text(stringResource(if (chat.active) chat.phase.label else R.string.floating_message_preview),
                                 style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                         }
                         WorkbenchIconButton(onClick = workbench::openFloatingConversationInApp) {
@@ -161,7 +165,7 @@ internal fun FloatingConversationPanel(workbench: Workbench, floating: FloatingC
                             color = if (chat.error.isNotBlank()) palette.dangerText else palette.textSecondary)
                     }
                     HorizontalDivider(color = palette.divider)
-                    val attachments = chat.pendingImages.isNotEmpty() || chat.references.isNotEmpty()
+                    val attachments = chat.pendingImages.isNotEmpty() || chat.references.isNotEmpty() || chat.fileDraftIds.isNotEmpty()
                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (attachments) Text(stringResource(R.string.floating_attachment_hint),
                             style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)

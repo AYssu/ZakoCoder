@@ -316,6 +316,7 @@ class LinuxRuntime(private val context: Context, private val proxyCredentials: (
                 setopt append_history
                 PROMPT='%F{#8FCFA0}zako%f%F{#9AA7B8}@ubuntu%f %F{#8AB4F8}›%f '
                 PROMPT_EOL_MARK='%F{#6B7684}↵%f'
+                ${CodexToolchain.interactiveStartup}
                 if [[ -r /root/.zshrc ]]; then source /root/.zshrc; fi
             """.trimIndent() + "\n")
             PrivateFiles.writeConfined(root, "root/.cache/zakocoder/.managed", "")
@@ -323,6 +324,7 @@ class LinuxRuntime(private val context: Context, private val proxyCredentials: (
             PrivateFiles.writeConfined(root, "etc/zakocoder/bash/bashrc", """
                 PS1='\[\e[38;5;114m\]zako\[\e[0m\]@ubuntu \${'$'} '
                 alias ls='ls --color=auto'
+                ${CodexToolchain.interactiveStartup}
             """.trimIndent() + "\n")
         }
     }

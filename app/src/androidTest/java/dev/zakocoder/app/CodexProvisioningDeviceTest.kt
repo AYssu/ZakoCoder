@@ -22,10 +22,16 @@ class CodexProvisioningDeviceTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             withTimeout(30000) { while (app.state.value.loading || app.state.value.busy) delay(100) }
             assertTrue("Provision Ubuntu before running this opt-in test", app.state.value.installed)
-            withContext(Dispatchers.Main) { app.installToolBundles(setOf("codex")) }
-            withTimeout(25 * 60 * 1000L) { while (app.state.value.busy || app.state.value.checkingTools) delay(200) }
-            assertFalse(app.state.value.message + "\n" + app.state.value.log.takeLast(4000), app.state.value.messageIsError)
-            assertEquals(ToolStatus.Ready, app.state.value.bundleTools.single { it.id == "codex" }.status)
+            if (InstrumentationRegistry.getArguments().getString("cachedPackage") == "true") {
+                val installer = withContext(Dispatchers.IO) { context.assets.open("codex/install.sh").bufferedReader().use { it.readText() } }
+                val result = app.runtime.execute(installer, null, app.state.value.settings, timeoutMillis = 180000)
+                assertEquals(result.output, 0, result.exitCode)
+            } else {
+                withContext(Dispatchers.Main) { app.installToolBundles(setOf("codex")) }
+                withTimeout(25 * 60 * 1000L) { while (app.state.value.busy || app.state.value.checkingTools) delay(200) }
+                assertFalse(app.state.value.message + "\n" + app.state.value.log.takeLast(4000), app.state.value.messageIsError)
+                assertEquals(ToolStatus.Ready, app.state.value.bundleTools.single { it.id == "codex" }.status)
+            }
             val probe = app.runtime.execute("set -e; command -v codex; codex --version; codex-code-mode-host --help", null, app.state.value.settings)
             assertEquals(probe.output, 0, probe.exitCode)
             assertTrue(probe.output, probe.output.contains("/root/.local/bin/codex"))
@@ -45,6 +51,19 @@ class CodexProvisioningDeviceTest {
                 }
                 val proof = withContext(Dispatchers.IO) { java.io.File(app.projects.directory(project.id), "codex-terminal-proof.txt") }
                 withTimeout(30000) { while (!withContext(Dispatchers.IO) { proof.isFile && proof.readText() == "CODEX_PTY_OK" }) delay(100) }
+                // Exercise terminal negotiation and startup, not just clap's early --help exit.
+                val session = withContext(Dispatchers.Main) { app.terminal.sessions.single { it.id == terminalId }.session }
+                withContext(Dispatchers.Main) { session.write("mkdir -p .cli-startup-test && export CODEX_HOME=\"${'$'}PWD/.cli-startup-test\" && codex\n") }
+                var screen = ""
+                val started = withTimeoutOrNull(45000) {
+                    while (true) {
+                        delay(250)
+                        screen = withContext(Dispatchers.Main) { session.emulator.screen.transcriptText }
+                        if (listOf("Welcome to Codex", "Sign in with ChatGPT", "Do you trust", "OpenAI Codex").any { screen.contains(it, true) }) break
+                    }
+                    true
+                }
+                assertEquals(screen.takeLast(1400), true, started)
             } finally {
                 terminalId?.let { id -> withContext(NonCancellable + Dispatchers.Main) { app.terminal.close(id) } }
                 withContext(NonCancellable + Dispatchers.IO) { PrivateFiles.deleteTree(app.projects.directory(project.id)) }
