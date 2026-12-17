@@ -61,6 +61,7 @@ internal fun aiComposerOutgoingText(input: String, quotedMessage: String, withQu
 @Composable
 internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onModels: () -> Unit, onProjects: () -> Unit, onTerminal: (String) -> Unit, onExtensions: () -> Unit = {}, onAddModel: () -> Unit = onModels, onOpenNavigation: () -> Unit = {}, onProjectPath: (String, String) -> Unit = { _, _ -> }, historyRequest: Int = 0, onHistoryRequestConsumed: () -> Unit = {}, onConversations: (() -> Unit)? = null, onMemory: () -> Unit = {}, onBrowser: () -> Unit = {}, onSkills: () -> Unit = onExtensions, onMcp: () -> Unit = onExtensions, onOpenTerminals: () -> Unit = {}, onSwipeWorkspace: (() -> Unit)? = null, workspaceMotion: ConversationWorkspaceMotion? = null) {
     val state by workbench.ai.state.collectAsStateWithLifecycle()
+    val openFloating = rememberEnableFloatingConversation(workbench, expanded = true)
     val context = androidx.compose.ui.platform.LocalContext.current
     val resources = androidx.compose.ui.platform.LocalResources.current
     var quotedMessage by rememberSaveable(state.projectId, state.conversationId) { mutableStateOf("") }
@@ -242,7 +243,9 @@ internal fun AiPage(workbench: Workbench, workbenchState: WorkbenchState, onMode
                         enabled = project != null, onClick = { more = false; onConversations?.invoke() ?: onProjects() }),
                     DropdownItem(text = stringResource(R.string.ai_checkpoints), icon = { WorkbenchIcon(Glyph.Undo) }, enabled = project != null && !state.active && !state.restoring,
                         onClick = { more = false; checkpoints = true }),
-                    DropdownItem(text = stringResource(R.string.ai_data_details), icon = { WorkbenchIcon(Glyph.Info) }, onClick = { more = false; disclosure = true })
+                    DropdownItem(text = stringResource(R.string.ai_data_details), icon = { WorkbenchIcon(Glyph.Info) }, onClick = { more = false; disclosure = true }),
+                    DropdownItem(text = stringResource(R.string.floating_title), icon = { WorkbenchIcon(Glyph.OpenWindow, it) },
+                        onClick = { more = false; openFloating() })
                 ))
             }
         }

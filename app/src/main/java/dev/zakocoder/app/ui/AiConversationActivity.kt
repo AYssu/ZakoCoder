@@ -218,7 +218,7 @@ private fun ActivityChildren(expanded: Boolean, content: @Composable ColumnScope
 
 @Composable
 private fun ActivityDisclosure(label: String, expanded: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = rememberWorkbenchClickFeedback(onClick)),
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).roundedFeedback().clickable(role = Role.Button, onClick = rememberWorkbenchClickFeedback(onClick)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         WorkbenchIcon(Glyph.History, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,

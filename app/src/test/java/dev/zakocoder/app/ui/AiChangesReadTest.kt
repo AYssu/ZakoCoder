@@ -9,6 +9,14 @@ class AiChangesReadTest {
     private val state = AiState(projectId = "own-project", conversationId = "own-conversation", turn = 2)
     private val record = AiCheckpoint("checkpoint", 1, 2, 1, false, true, false, state.conversationId)
 
+    @Test fun hideNoOpsButKeepModeDirectoryAndEmptyFileChanges() {
+        val snapshot = AiChangesSnapshot(AiChangesStatus.Ready, changes = listOf(
+            AiCheckpointChange("same", "x", "x"), AiCheckpointChange("reverted", null, null),
+            AiCheckpointChange("mode", "x", "x", beforeMode = "rw-r--r--", afterMode = "rwxr-xr-x"),
+            AiCheckpointChange("empty", null, ""), AiCheckpointChange("dir", null, null, directory = true)))
+        assertEquals(listOf("mode", "empty", "dir"), aiChangeRowsForTurn(state, 2, snapshot).map { it.path })
+    }
+
     @Test fun persistedChangesDoNotDependOnVolatileUndoRecords() = runBlocking {
         val read = AiChangesRead()
         val change = AiCheckpointChange("src/main.py", "before", "after", beforeMode = "rw-r--r--", afterMode = "rwxr-xr-x")

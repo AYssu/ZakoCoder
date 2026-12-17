@@ -11,6 +11,13 @@ data class VirtualScreenState(
     val error: String? = null,
 )
 
+/** Only transient read failures are retryable. This never authorizes replaying input. */
+internal fun virtualFramePending(code: String?, capture: Boolean): Boolean = when (code) {
+    "virtual_display_window_not_ready", "virtual_display_unknown_window" -> true
+    "virtual_display_frame_changed", "virtual_display_frame_not_ready" -> capture
+    else -> false
+}
+
 /** Root display input must never be silently routed to the physical display. */
 internal fun requireVirtualDisplayId(displayId: Int): Int {
     check(displayId > 0) { "virtual_display_identity" }

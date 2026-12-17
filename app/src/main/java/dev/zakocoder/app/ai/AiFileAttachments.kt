@@ -15,7 +15,7 @@ data class AiFileAttachment(
 }
 
 object AiFileAttachments {
-    const val MAX_FILE_BYTES = 32L * 1024 * 1024
+    const val MAX_FILE_BYTES = 128L * 1024 * 1024
     const val MAX_STORED_BYTES = 512L * 1024 * 1024
     const val MAX_STORED_FILES = 256
     const val MAX_CONVERSATION_FILES = 64

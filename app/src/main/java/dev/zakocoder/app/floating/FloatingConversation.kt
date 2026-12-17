@@ -42,12 +42,14 @@ class FloatingConversation(private val context: Context, private val failed: () 
     private var layout: WindowManager.LayoutParams? = null
     private var legacyInsets = android.graphics.Rect()
     private var dockRight = true
+    private var bubbleY: Int? = null
+    private var docking: android.animation.ValueAnimator? = null
     private var dragX = 0f
     private var dragY = 0f
     private val idleDock = Runnable { if (!state.value.expanded) dock() }
     private fun main() = check(Looper.myLooper() == Looper.getMainLooper())
     fun allowed() = Settings.canDrawOverlays(context)
-    fun enable(): Boolean {
+    fun enable(expanded: Boolean = false): Boolean {
         main()
         if (!allowed()) { fail(); return false }
         return try {
@@ -55,7 +57,11 @@ class FloatingConversation(private val context: Context, private val failed: () 
                 appOps.startWatchingMode(android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, context.packageName, permissionChanged)
                 watchingPermission = true
             }
-            mutable.value = mutable.value.copy(enabled = true, failed = false)
+            if (view != null) {
+                if (expanded) expand(true)
+                return state.value.enabled
+            }
+            mutable.value = State(enabled = true, expanded = expanded)
             true
         } catch (_: RuntimeException) { fail(); false }
     }
@@ -98,16 +104,24 @@ class FloatingConversation(private val context: Context, private val failed: () 
         main()
         if (!state.value.enabled || view == null || expanded == state.value.expanded) return
         handler.removeCallbacks(idleDock)
-        layout?.let { if (expanded) dockRight = it.x + it.width / 2 >= bounds().centerX() }
+        docking?.cancel()
+        layout?.let {
+            dockRight = it.x + it.width / 2 >= bounds().centerX()
+            if (expanded) bubbleY = it.y
+        }
         mutable.value = state.value.copy(expanded = expanded)
         if (!expanded) hideKeyboard()
         sizeWindow()
         if (!expanded) {
-            layout?.let { it.x = if (dockRight) bounds().right - it.width else bounds().left }
+            layout?.let {
+                val area = bounds()
+                it.x = if (dockRight) area.right - it.width else area.left
+                it.y = (bubbleY ?: it.y).coerceIn(area.top, maxOf(area.top, area.bottom - it.height))
+            }
             updateWindow(); scheduleDock()
         } else updateWindow()
     }
-    fun beginDrag() { main(); handler.removeCallbacks(idleDock); layout?.let { dragX = it.x.toFloat(); dragY = it.y.toFloat() } }
+    fun beginDrag() { main(); docking?.cancel(); handler.removeCallbacks(idleDock); layout?.let { dragX = it.x.toFloat(); dragY = it.y.toFloat() } }
     fun drag(dx: Float, dy: Float) {
         main()
         val params = layout ?: return
@@ -120,7 +134,7 @@ class FloatingConversation(private val context: Context, private val failed: () 
         updateWindow()
     }
     fun endDrag() { main(); scheduleDock() }
-    fun relayout() { main(); if (view != null) { sizeWindow(); updateWindow(); scheduleDock() } }
+    fun relayout() { main(); docking?.cancel(); if (view != null) { sizeWindow(); updateWindow(); scheduleDock() } }
     private fun bounds(): android.graphics.Rect {
         val wm = requireNotNull(manager)
         if (android.os.Build.VERSION.SDK_INT < 30) {
@@ -139,11 +153,17 @@ class FloatingConversation(private val context: Context, private val failed: () 
         val params = layout ?: return
         val area = bounds()
         val expanded = state.value.expanded
-        params.width = if (expanded) minOf(dp(360), area.width()) else dp(56).coerceAtMost(area.width())
-        params.height = if (expanded) minOf(dp(520), area.height()) else dp(56).coerceAtMost(area.height())
+        params.width = if (expanded) minOf(dp(380), (area.width() - dp(16)).coerceAtLeast(1)) else dp(56).coerceAtMost(area.width())
+        params.height = if (expanded) minOf(dp(544), (area.height() - dp(16)).coerceAtLeast(1)) else dp(56).coerceAtMost(area.height())
         params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             if (expanded) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        if (initial) { params.x = area.right - params.width; params.y = area.top + area.height() / 3 }
+        if (initial) {
+            dockRight = true
+            bubbleY = area.top + area.height() / 3
+            params.x = area.right - params.width
+            params.y = if (expanded) area.centerY() - params.height / 2 else checkNotNull(bubbleY)
+        }
+        if (expanded) area.inset(dp(8), dp(8))
         val next = FloatingGeometry.clamp(params.x, params.y, params.width, params.height, area.left, area.top, area.right, area.bottom)
         params.x = next.x; params.y = next.y
     }
@@ -163,8 +183,18 @@ class FloatingConversation(private val context: Context, private val failed: () 
         val area = bounds()
         val next = FloatingGeometry.dock(params.x, params.y, params.width, params.height, area.left, area.top, area.right, area.bottom)
         dockRight = next.x + params.width / 2 >= area.centerX()
-        params.x = next.x; params.y = next.y
-        updateWindow()
+        if (params.x == next.x && params.y == next.y) return
+        docking?.cancel()
+        docking = android.animation.ValueAnimator.ofInt(params.x, next.x).apply {
+            duration = 220
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { frame ->
+                params.x = frame.animatedValue as Int
+                params.y = next.y
+                updateWindow()
+            }
+            start()
+        }
     }
     private fun hideKeyboard(current: ComposeView? = view) {
         current?.windowToken?.let { token -> context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(token, 0) }
@@ -172,6 +202,7 @@ class FloatingConversation(private val context: Context, private val failed: () 
     private fun fail() { close(); mutable.value = State(failed = true); failed() }
     fun close() {
         main()
+        docking?.cancel(); docking = null; bubbleY = null
         handler.removeCallbacks(idleDock)
         if (watchingPermission) {
             appOps.stopWatchingMode(permissionChanged)

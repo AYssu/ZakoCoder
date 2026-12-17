@@ -12,14 +12,14 @@ internal class AiAttachmentAccess(private val context: Context, private val stor
         try {
             val result = when (tool) {
                 AiTool.ReadFile -> {
-                    require(!args.has("start_line") && !args.has("end_line"))
+                    val lines = streamLineRange(args)
                     val offset = args.optInt("offset", 0)
                     val limit = args.optInt("limit", 12000)
                     require(offset >= 0 && limit in 1..64000)
-                    store.read(attachment, offset, minOf(limit, 12000))
+                    store.read(attachment, offset, minOf(limit, 12000), lines)
                 }
                 AiTool.SearchFiles -> {
-                    require(!args.optBoolean("filenames", false) && (!args.has("glob") || args.getString("glob") == "**"))
+                    require(!args.optBoolean("symbols") && !args.optBoolean("filenames", false) && (!args.has("glob") || args.getString("glob") == "**"))
                     val limit = args.optInt("limit", 30)
                     require(limit in 1..200)
                     store.search(attachment, args.getString("query"), minOf(limit, 100), args.optBoolean("case_sensitive", true))

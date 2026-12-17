@@ -239,9 +239,9 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     val floating = dev.zakocoder.app.floating.FloatingConversation(context, { releaseService() }) { controller ->
         dev.zakocoder.app.ui.FloatingConversationPanel(this, controller)
     }
-    fun setFloatingConversation(enabled: Boolean): Boolean {
+    fun setFloatingConversation(enabled: Boolean, expanded: Boolean = false): Boolean {
         if (!enabled) { floating.close(); releaseService(); return true }
-        if (!floating.enable()) return false
+        if (!floating.enable(expanded)) return false
         return try {
             service()
             foregroundService?.let(floating::attach)
@@ -250,7 +250,10 @@ class Workbench(private val context: Context, aiTransport: dev.zakocoder.app.ai.
     }
     fun openFloatingConversationInApp() {
         val current = ai.state.value
-        try { dev.zakocoder.app.settings.BackgroundTaskNotifications.openIntent(context, current.projectId, current.conversationId).send() }
+        try {
+            dev.zakocoder.app.settings.BackgroundTaskNotifications.openIntent(context, current.projectId, current.conversationId).send()
+            floating.expand(false)
+        }
         catch (_: android.app.PendingIntent.CanceledException) { }
     }
     fun sendFloatingConversation(project: String?, conversation: String, text: String): Boolean {

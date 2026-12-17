@@ -69,7 +69,7 @@ class AiSubagentProtocolsDeviceTest {
             assertTrue(requests[3].toString().contains("REAL_${protocol.name}_CHILD_EVIDENCE"))
             if (protocol == AiApiProtocol.Responses) {
                 val keys = requests.map { it.getString("prompt_cache_key") }
-                assertTrue(keys.all { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) })
+                assertTrue(keys.all { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) })
                 assertEquals(keys[0], keys[3]); assertEquals(keys[1], keys[2]); assertNotEquals(keys[0], keys[1])
             }
             assertEquals(2, ai.state.value.requests.count { it.agent == "1:scout" })

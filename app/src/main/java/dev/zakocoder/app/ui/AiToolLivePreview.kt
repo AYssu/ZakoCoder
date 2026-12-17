@@ -27,7 +27,7 @@ internal fun AiToolLivePreview(draft: AiCallDraft, modifier: Modifier = Modifier
         ?: draft.name.ifBlank { stringResource(R.string.ai_receiving_arguments) }
     val preview = remember(draft.arguments, draft.previewLine) { draft.previewLine.ifEmpty { dev.zakocoder.app.ai.toolArgumentLine(draft.arguments, localEdit = draft.name == "edit_file") } }
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = rememberWorkbenchClickFeedback { expanded = !expanded }),
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).roundedFeedback().clickable(onClick = rememberWorkbenchClickFeedback { expanded = !expanded }),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WorkbenchCircularProgressIndicator(Modifier.size(12.dp), size = 12.dp, strokeWidth = 1.dp)
             WorkbenchIcon(aiToolGlyph(AiTool.named(draft.name)), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

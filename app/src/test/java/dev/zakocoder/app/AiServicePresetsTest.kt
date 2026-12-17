@@ -2,6 +2,7 @@ package dev.zakocoder.app
 
 import dev.zakocoder.app.ai.*
 import dev.zakocoder.app.ui.ModelOptionsDraft
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -51,6 +52,28 @@ class AiServicePresetsTest {
         assertEquals(4096, preset.parameters.maxTokens)
         assertEquals(AiChatThinkingFormat.ThinkingObject, preset.parameters.service.chatThinking)
         assertEquals(manual, config.parameters.service)
+    }
+
+    @Test fun responsesCacheKeysFitTheWireLimitAndKeepDistinctScopes() {
+        val config = AiConfig(protocol = AiApiProtocol.Responses, parameters = AiParameters(
+            service = AiServiceOptions(responsesCacheKey = true)))
+        fun sent(key: String): String {
+            val body = JSONObject()
+            AiServiceRequestPolicy.apply(config, body, key)
+            return body.getString("prompt_cache_key")
+        }
+        val project = "工作区".repeat(100)
+        fun session(id: String) = AiServiceRequestPolicy.sessionCacheKey(project, id)
+        val key = session("conversation")
+        val keys = listOf(key, "$key-summary", session("conversation:1:child"), session("other"),
+            "memory-${"a".repeat(64)}").map(::sent)
+        assertTrue(keys.map { it.length }.toString(), keys.all { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) })
+        assertEquals(keys.size, keys.distinct().size)
+        assertEquals(keys.first(), sent(session("conversation")))
+        val atLimit = "x".repeat(64)
+        assertEquals(atLimit, sent(atLimit))
+        assertTrue(sent(atLimit + "a").length <= 64)
+        assertNotEquals(sent(atLimit + "a"), sent(atLimit + "b"))
     }
 
     @Test fun responsesPresetEnablesSessionKeyAndManualOptOutIsPreserved() {

@@ -206,7 +206,7 @@ private fun SlashSkillPanel(state: AiState, argument: String, onDismiss: () -> U
             skills.isEmpty() -> SlashPanelText(stringResource(R.string.ai_skills_empty), secondary = true)
             else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                 items(skills, key = { it.path }) { skill ->
-                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onSkillChosen(skill) }
+                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).roundedFeedback().clickable(role = Role.Button) { onSkillChosen(skill) }
                         .padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SlashPanelText(skill.name)
                         SlashPanelText(skill.description, secondary = true)

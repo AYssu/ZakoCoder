@@ -6,6 +6,20 @@ object CodexToolchain {
     const val PATH = "/root/.local/bin"
     val packages = listOf("curl", "ca-certificates", "tar", "gzip", "coreutils", "util-linux")
 
+    // The PID-managed server assumes a working ps and a persistent process namespace.
+    // Only adjust interactive starts of our standalone installation, not user CLIs or scripts.
+    val interactiveStartup = """
+        if [[ /root/.local/bin/codex -ef /root/.codex/packages/standalone/current/bin/codex &&
+              $(command -v codex) == /root/.local/bin/codex ]]; then
+            codex() {
+                case "${'$'}{1-}" in
+                    ''|resume|fork) command codex --no-daemon "${'$'}@" ;;
+                    *) command codex "${'$'}@" ;;
+                esac
+            }
+        fi
+    """.trimIndent()
+
     // A standalone binary can print its version while still being unable to start. Follow the
     // selected executable and verify its companion files, including installations updated by Codex.
     val PROBE = """

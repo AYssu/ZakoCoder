@@ -331,9 +331,10 @@ private fun ProjectFilesPage(workbench: Workbench, state: WorkbenchState, projec
     }
     val editorOpen = editor.projectId == project.id && !showReferencedDirectory
     val childOpen = tasks || git || editorOpen
+    var returningToLibrary by remember(directory) { mutableStateOf(false) }
     val back = rememberWorkbenchBackMotion(enabled = backEnabled && LocalWorkbenchPageInteractive.current && !childOpen,
         resetKey = directory) {
-        if (directReturnToConversation || directory.isEmpty()) onBack() else directory = directory.substringBeforeLast('/', "")
+        if (returningToLibrary || directReturnToConversation || directory.isEmpty()) onBack() else directory = directory.substringBeforeLast('/', "")
     }
     val renderDirectory: @Composable (String, DirectoryListing<ProjectFile>, androidx.compose.foundation.lazy.LazyListState) -> Unit = { displayedDirectory, displayedListing, viewport ->
         val rowInteractive = displayedDirectory == directory && !childOpen
@@ -342,7 +343,9 @@ private fun ProjectFilesPage(workbench: Workbench, state: WorkbenchState, projec
         val failure = displayedListing.failure?.message.orEmpty()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            WorkbenchIconButton(onClick = onBack) { WorkbenchIcon(Glyph.Back, description = stringResource(R.string.back_to_library)) }
+            WorkbenchIconButton(onClick = { returningToLibrary = true; back.close() }) {
+                WorkbenchIcon(Glyph.Back, description = stringResource(R.string.back_to_library))
+            }
             Column(Modifier.weight(1f)) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(workbench.projects.bindingPath(project.id) ?: stringResource(R.string.working_copy),
@@ -423,7 +426,7 @@ private fun ProjectFilesPage(workbench: Workbench, state: WorkbenchState, projec
     Box(Modifier.fillMaxSize()) {
     // A workspace opened over the conversation reveals that actual conversation on Back.
     if (!directReturnToConversation || !editorOpen) {
-    if (!directReturnToConversation && directory.isNotEmpty()) WorkbenchRetainedPage(covered = true) {
+    if (!directReturnToConversation && !returningToLibrary && directory.isNotEmpty()) WorkbenchRetainedPage(covered = true) {
         renderDirectory(parentDirectory, parentListing, parentListState)
     }
     WorkbenchRetainedPage(covered = childOpen) {

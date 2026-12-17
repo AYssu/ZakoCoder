@@ -468,6 +468,13 @@ class WorkspaceHeaderReturnDeviceTest {
                 clickText(name)
                 await("Conversation header opens workspace files") { shown(R.string.back_to_library) && shown(R.string.project_root) }
                 capture(dark, "assistant-files").recycle()
+                click(R.string.back_to_library)
+                await("Header Back returns directly to conversation") {
+                    tagged("ai-message-viewport") && !shown(R.string.back_to_library)
+                }
+                settle()
+                clickText(name)
+                await("Workspace reopens after header Back") { shown(R.string.back_to_library) && shown(R.string.project_root) }
                 returnToConversation(scenario)
                 runBlocking(Dispatchers.IO) {
                     File(host.projects.directory(id), "return-fixture.txt").writeText("Workspace return fixture\n")

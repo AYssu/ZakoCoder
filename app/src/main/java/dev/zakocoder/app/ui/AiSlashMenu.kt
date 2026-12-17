@@ -102,7 +102,7 @@ internal fun slashSkillSource(skill: AiSkill, catalog: List<AiSkill>): String? {
 private fun SlashSuggestion(token: String, description: String, source: String? = null, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .roundedFeedback().clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(token, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp,

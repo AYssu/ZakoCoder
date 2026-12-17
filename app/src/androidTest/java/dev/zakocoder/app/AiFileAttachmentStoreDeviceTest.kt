@@ -24,6 +24,32 @@ import java.util.UUID
 class AiFileAttachmentStoreDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test(timeout = 120000) fun hundredMiBTextIsSearchableAndPageableWithoutAnEditorBaseline() = runBlocking {
+        fixture { store, _, root ->
+            val source = File(root, "big.txt")
+            val block = ByteArray(65536) { 97 }
+            source.outputStream().use { out ->
+                repeat(1600) { out.write(block) }
+                out.write("终点😀".toByteArray())
+            }
+            val offset = 100 * 1024 * 1024
+            val archived = store.import(uri(source))
+            assertEquals(source.length(), archived.bytes)
+            assertEquals("终点😀", store.read(archived, offset).getString("content"))
+            val args = org.json.JSONObject().put("query", "终点")
+            val search = org.json.JSONObject(store.streamProject(source, source.name, dev.zakocoder.app.ai.AiTool.SearchFiles, args))
+            val match = search.getJSONArray("matches").getJSONObject(0)
+            assertEquals(source.name, match.getString("path"))
+            assertEquals(offset, match.getInt("offset"))
+            val page = org.json.JSONObject(store.streamProject(source, source.name, dev.zakocoder.app.ai.AiTool.ReadFile,
+                org.json.JSONObject().put("offset", offset).put("limit", 3)))
+            assertTrue(page.getBoolean("read_only"))
+            assertEquals("终点", page.getString("content"))
+            assertEquals(offset + 2, page.getInt("next_offset"))
+            assertTrue(page.getBoolean("has_more"))
+        }
+    }
+
     @Test fun fullOriginalLargerThanOldLimitSurvivesReconstructionAndTailReadAndSearch() = runBlocking {
         fixture { store, archive, sourceRoot ->
             val content = "row\n".repeat(300_000) + "tail unique-archive-needle 你好😀\n"
